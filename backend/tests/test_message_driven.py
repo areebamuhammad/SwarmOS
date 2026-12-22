@@ -218,6 +218,10 @@ def test_allocator_finishes_after_all_messages_are_received(
 
     allocator.step()
 
+    assert allocator.is_finished is False
+
+    allocator.step()
+
     assert allocator.is_finished is True
 
 
@@ -229,3 +233,122 @@ def test_start_cannot_be_called_twice(setup_protocol):
 
     with pytest.raises(RuntimeError):
         allocator.start(agents)
+
+
+def test_agents_accept_valid_task_proposals(setup_protocol):
+    allocator = setup_protocol["allocator"]
+
+    allocator.start(setup_protocol["agents"])
+    allocator.step()
+
+    received = allocator.step()
+
+    assert (
+        received["DR-101"][0].message_type
+        == MessageType.TASK_ACCEPTANCE
+    )
+    assert (
+        received["DR-102"][0].message_type
+        == MessageType.TASK_ACCEPTANCE
+    )
+
+
+def test_acceptance_messages_reference_original_proposal(
+    setup_protocol,
+):
+    allocator = setup_protocol["allocator"]
+
+    allocator.start(setup_protocol["agents"])
+    proposals = allocator.step()
+    responses = allocator.step()
+
+    for agent_id in ("DR-101", "DR-102"):
+        original_proposal = proposals[
+            "DR-102" if agent_id == "DR-101" else "DR-101"
+        ][0]
+
+        response = responses[agent_id][0]
+
+        assert response.payload["proposal_id"] == (
+            original_proposal.payload["proposal_id"]
+        )
+
+
+def test_acceptance_does_not_assign_task(setup_protocol):
+    allocator = setup_protocol["allocator"]
+    task = setup_protocol["task"]
+
+    allocator.start(setup_protocol["agents"])
+    allocator.step()
+    allocator.step()
+
+    assert task.assigned_agent_id is None
+    assert task.status.value == "pending"
+
+
+def test_proposal_response_is_sent_to_original_sender(
+    setup_protocol,
+):
+    allocator = setup_protocol["allocator"]
+
+    allocator.start(setup_protocol["agents"])
+    allocator.step()
+    responses = allocator.step()
+
+    assert responses["DR-101"][0].receiver_id == "DR-101"
+    assert responses["DR-102"][0].receiver_id == "DR-102"
+
+
+def test_allocator_waits_for_response_delivery(setup_protocol):
+    allocator = setup_protocol["allocator"]
+
+    allocator.start(setup_protocol["agents"])
+    allocator.step()
+
+    assert allocator.is_finished is False
+
+    allocator.step()
+
+    assert allocator.is_finished is True
+def test_allocator_rejects_proposal_for_assigned_task(
+    setup_protocol,
+):
+    allocator = setup_protocol["allocator"]
+    manager = setup_protocol["manager"]
+    task = setup_protocol["task"]
+
+    allocator.start(setup_protocol["agents"])
+
+    manager.assign_task(task.task_id, "DR-101")
+
+    allocator.step()
+    responses = allocator.step()
+
+    assert (
+        responses["DR-101"][0].message_type
+        == MessageType.TASK_REJECTION
+    )
+    assert (
+        responses["DR-102"][0].message_type
+        == MessageType.TASK_REJECTION
+    )
+
+
+def test_duplicate_proposal_does_not_generate_duplicate_response(
+    setup_protocol,
+):
+    allocator = setup_protocol["allocator"]
+    bus = setup_protocol["bus"]
+
+    allocator.start(setup_protocol["agents"])
+    bus.advance_tick()
+
+    proposal = bus.receive("DR-102")[0]
+
+    allocator._respond_to_proposal("DR-102", proposal)
+
+    pending_after_first_response = bus.pending_deliveries
+
+    allocator._respond_to_proposal("DR-102", proposal)
+
+    assert bus.pending_deliveries == pending_after_first_response

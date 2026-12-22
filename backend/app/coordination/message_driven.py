@@ -40,6 +40,7 @@ class MessageDrivenAllocator:
         self._received_messages: dict[
             str, list[CommunicationMessage]
         ] = {}
+        self._responded_proposals: set[tuple[str, str]] = set()
         self._started = False
 
     @property
@@ -54,7 +55,7 @@ class MessageDrivenAllocator:
 
     @property
     def is_finished(self) -> bool:
-        """Check whether the current proposal-delivery phase is idle."""
+        """Check whether all proposal and response messages are delivered."""
         if not self._started:
             return False
 
@@ -66,18 +67,13 @@ class MessageDrivenAllocator:
             for agent_id in self._agents
         )
 
-    def start(
-        self,
-        agents: list[RescueAgent],
-    ) -> int:
-        """
-        Generate and broadcast locally evaluated task proposals.
-
-        Returns the number of proposals successfully scheduled.
-        """
+    def start(self, agents: list[RescueAgent]) -> int:
+        """Generate and broadcast locally evaluated task proposals."""
 
         if self._started:
-            raise RuntimeError("This allocation round has already started.")
+            raise RuntimeError(
+                "This allocation round has already started."
+            )
 
         if not isinstance(agents, list):
             raise TypeError("Agents must be provided as a list.")
@@ -140,20 +136,19 @@ class MessageDrivenAllocator:
             ):
                 continue
 
-            if self.task_manager.get_agent_tasks(agent.agent_id):
-                active_tasks = [
-                    task
-                    for task in self.task_manager.get_agent_tasks(
-                        agent.agent_id
-                    )
-                    if task.status in {
-                        TaskStatus.ASSIGNED,
-                        TaskStatus.IN_PROGRESS,
-                    }
-                ]
+            active_tasks = [
+                task
+                for task in self.task_manager.get_agent_tasks(
+                    agent.agent_id
+                )
+                if task.status in {
+                    TaskStatus.ASSIGNED,
+                    TaskStatus.IN_PROGRESS,
+                }
+            ]
 
-                if active_tasks:
-                    continue
+            if active_tasks:
+                continue
 
             for task in pending_tasks:
                 required_role = TASK_ROLE_REQUIREMENTS.get(
@@ -165,7 +160,12 @@ class MessageDrivenAllocator:
 
                 try:
                     goal_cell = simulation_world.grid[task.location]
-                except (AttributeError, IndexError, KeyError, TypeError):
+                except (
+                    AttributeError,
+                    IndexError,
+                    KeyError,
+                    TypeError,
+                ):
                     continue
 
                 path = find_path(agent, goal_cell)
@@ -193,14 +193,171 @@ class MessageDrivenAllocator:
 
         return scheduled_count
 
+    def _validate_proposal(
+        self,
+        message: CommunicationMessage,
+    ) -> tuple[bool, str]:
+        """Validate a proposal against the current simulation state."""
+
+        payload = message.payload
+
+        proposal_id = payload.get("proposal_id")
+        task_id = payload.get("task_id")
+        proposed_agent_id = payload.get("proposed_agent_id")
+
+        if not isinstance(proposal_id, str) or not proposal_id.strip():
+            return False, "Invalid proposal ID."
+
+        if not isinstance(task_id, str) or not task_id.strip():
+            return False, "Invalid task ID."
+
+        if proposed_agent_id != message.sender_id:
+            return False, "Proposal sender does not match candidate."
+
+        candidate = self._agents.get(proposed_agent_id)
+
+        if candidate is None:
+            return False, "Proposing agent is not registered."
+
+        task = self.task_manager.get_task(task_id)
+
+        if task is None:
+            return False, "Task does not exist."
+
+        if task.status != TaskStatus.PENDING:
+            return False, "Task is no longer pending."
+
+        required_role = TASK_ROLE_REQUIREMENTS.get(
+            task.task_type.value
+        )
+
+        if candidate.role != required_role:
+            return False, "Candidate role is incompatible."
+
+        if (
+            candidate.cell is None
+            or candidate.status != "idle"
+            or candidate.battery <= 0
+        ):
+            return False, "Candidate is not available."
+
+        active_tasks = [
+            assigned_task
+            for assigned_task in self.task_manager.get_agent_tasks(
+                candidate.agent_id
+            )
+            if assigned_task.status in {
+                TaskStatus.ASSIGNED,
+                TaskStatus.IN_PROGRESS,
+            }
+        ]
+
+        if active_tasks:
+            return False, "Candidate already has an active task."
+
+        simulation_world = next(
+            (
+                agent.model
+                for agent in self._agents.values()
+                if agent.cell is not None
+            ),
+            None,
+        )
+
+        if candidate.model is not simulation_world:
+            return False, "Candidate belongs to another simulation world."
+
+        try:
+            goal_cell = candidate.model.grid[task.location]
+        except (
+            AttributeError,
+            IndexError,
+            KeyError,
+            TypeError,
+        ):
+            return False, "Task location is invalid."
+
+        path = find_path(candidate, goal_cell)
+
+        if path is None:
+            return False, "No valid path to the task."
+
+        path_length = payload.get("path_length")
+
+        if (
+            isinstance(path_length, bool)
+            or not isinstance(path_length, int)
+            or path_length != len(path)
+        ):
+            return False, "Proposal path length is invalid."
+
+        task_priority = payload.get("task_priority")
+
+        if (
+            isinstance(task_priority, bool)
+            or not isinstance(task_priority, int)
+            or task_priority != int(task.priority)
+        ):
+            return False, "Proposal priority is invalid."
+
+        proposed_battery = payload.get("battery")
+
+        if (
+            isinstance(proposed_battery, bool)
+            or not isinstance(proposed_battery, (int, float))
+            or proposed_battery != candidate.battery
+        ):
+            return False, "Proposal battery value is invalid."
+
+        return True, "Proposal validated."
+
+    def _respond_to_proposal(
+        self,
+        receiver_id: str,
+        message: CommunicationMessage,
+    ) -> None:
+        """Send one acceptance or rejection to the original proposer."""
+
+        if message.message_type != MessageType.TASK_PROPOSAL:
+            return
+
+        proposal_id = message.payload.get("proposal_id")
+
+        if not isinstance(proposal_id, str) or not proposal_id.strip():
+            return
+
+        response_key = (receiver_id, proposal_id)
+
+        if response_key in self._responded_proposals:
+            return
+
+        is_valid, reason = self._validate_proposal(message)
+
+        response_type = (
+            MessageType.TASK_ACCEPTANCE
+            if is_valid
+            else MessageType.TASK_REJECTION
+        )
+
+        response = CommunicationMessage(
+            sender_id=receiver_id,
+            receiver_id=message.sender_id,
+            message_type=response_type,
+            payload={
+                "proposal_id": proposal_id,
+                "task_id": message.payload.get("task_id"),
+                "proposed_agent_id": message.sender_id,
+                "reason": reason,
+            },
+        )
+
+        if self.message_bus.send(response):
+            self._responded_proposals.add(response_key)
+
     def step(
         self,
     ) -> dict[str, list[CommunicationMessage]]:
-        """
-        Advance one communication tick and collect delivered proposals.
-
-        This phase only collects messages. It does not assign tasks yet.
-        """
+        """Advance one tick, collect messages and respond to proposals."""
 
         if not self._started:
             raise RuntimeError(
@@ -209,12 +366,15 @@ class MessageDrivenAllocator:
 
         self.message_bus.advance_tick()
 
-        received = {}
+        received: dict[str, list[CommunicationMessage]] = {}
 
         for agent_id in sorted(self._agents):
             messages = self.message_bus.receive(agent_id)
 
             self._received_messages[agent_id].extend(messages)
             received[agent_id] = messages
+
+            for message in messages:
+                self._respond_to_proposal(agent_id, message)
 
         return received

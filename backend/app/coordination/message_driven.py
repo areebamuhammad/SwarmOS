@@ -20,7 +20,7 @@ TASK_ROLE_REQUIREMENTS = {
 
 
 class MessageDrivenAllocator:
-    """Coordinates task proposals through simulated agent messages."""
+    """Coordinate task proposals through simulated agent messages."""
 
     def __init__(
         self,
@@ -40,8 +40,22 @@ class MessageDrivenAllocator:
         self._received_messages: dict[
             str, list[CommunicationMessage]
         ] = {}
+
         self._responded_proposals: set[tuple[str, str]] = set()
+
+        # Proposals created by participating agents.
+        self._local_proposals: dict[
+            str, CommunicationMessage
+        ] = {}
+
+        # Peers that accepted each local proposal.
+        self._proposal_acceptances: dict[str, set[str]] = {}
+
+        # Peers allowed to validate each proposal.
+        self._proposal_validators: dict[str, set[str]] = {}
+
         self._started = False
+        self._finalized = False
 
     @property
     def received_messages(
@@ -53,11 +67,8 @@ class MessageDrivenAllocator:
             for agent_id, messages in self._received_messages.items()
         }
 
-    @property
-    def is_finished(self) -> bool:
-        """Check whether all proposal and response messages are delivered."""
-        if not self._started:
-            return False
+    def _communications_drained(self) -> bool:
+        """Check whether all scheduled and queued messages are delivered."""
 
         if self.message_bus.pending_deliveries > 0:
             return False
@@ -66,6 +77,15 @@ class MessageDrivenAllocator:
             self.message_bus.pending_count(agent_id) == 0
             for agent_id in self._agents
         )
+
+    @property
+    def is_finished(self) -> bool:
+        """Check whether the current communication round has finished."""
+
+        if not self._started:
+            return False
+
+        return self._communications_drained()
 
     def start(self, agents: list[RescueAgent]) -> int:
         """Generate and broadcast locally evaluated task proposals."""
@@ -189,6 +209,17 @@ class MessageDrivenAllocator:
                 )
 
                 if self.message_bus.broadcast(message):
+                    proposal_id = message.payload["proposal_id"]
+
+                    self._local_proposals[proposal_id] = message
+                    self._proposal_acceptances[proposal_id] = set()
+
+                    self._proposal_validators[proposal_id] = set(
+                        self.message_bus.network.get_neighbors(
+                            agent.agent_id
+                        )
+                    )
+
                     scheduled_count += 1
 
         return scheduled_count
@@ -197,7 +228,7 @@ class MessageDrivenAllocator:
         self,
         message: CommunicationMessage,
     ) -> tuple[bool, str]:
-        """Validate a proposal against the current simulation state."""
+        """Validate a proposal against current simulation state."""
 
         payload = message.payload
 
@@ -354,14 +385,158 @@ class MessageDrivenAllocator:
         if self.message_bus.send(response):
             self._responded_proposals.add(response_key)
 
+    def _process_response(
+        self,
+        receiver_id: str,
+        message: CommunicationMessage,
+    ) -> None:
+        """Record a valid peer acceptance for a local proposal."""
+
+        if message.message_type not in {
+            MessageType.TASK_ACCEPTANCE,
+            MessageType.TASK_REJECTION,
+        }:
+            return
+
+        proposal_id = message.payload.get("proposal_id")
+
+        if not isinstance(proposal_id, str):
+            return
+
+        proposal = self._local_proposals.get(proposal_id)
+
+        if proposal is None:
+            return
+
+        proposer_id = proposal.sender_id
+
+        if receiver_id != proposer_id:
+            return
+
+        if message.payload.get("proposed_agent_id") != proposer_id:
+            return
+
+        if message.payload.get("task_id") != proposal.payload.get(
+            "task_id"
+        ):
+            return
+
+        if message.sender_id not in self._proposal_validators[proposal_id]:
+            return
+
+        if message.message_type == MessageType.TASK_ACCEPTANCE:
+            self._proposal_acceptances[proposal_id].add(
+                message.sender_id
+            )
+
+    def _finalize_assignments(self) -> list[tuple[str, str]]:
+        """Resolve accepted proposals and assign winning agents."""
+
+        if self._finalized:
+            return []
+
+        if not self._communications_drained():
+            return []
+
+        self._finalized = True
+
+        proposals_by_task: dict[
+            str, list[CommunicationMessage]
+        ] = {}
+
+        for proposal_id, proposal in self._local_proposals.items():
+            # Require at least one peer acceptance.
+            if not self._proposal_acceptances[proposal_id]:
+                continue
+
+            is_valid, _ = self._validate_proposal(proposal)
+
+            if not is_valid:
+                continue
+
+            task_id = proposal.payload["task_id"]
+
+            proposals_by_task.setdefault(task_id, []).append(
+                proposal
+            )
+
+        pending_tasks = self.task_manager.list_tasks(
+            status=TaskStatus.PENDING
+        )
+
+        pending_tasks.sort(
+            key=lambda task: (
+                -int(task.priority),
+                task.task_id,
+            )
+        )
+
+        assigned_agents: set[str] = set()
+        assignments: list[tuple[str, str]] = []
+
+        for task in pending_tasks:
+            competing_proposals = proposals_by_task.get(
+                task.task_id,
+                [],
+            )
+
+            competing_proposals.sort(
+                key=lambda proposal: (
+                    proposal.payload["path_length"],
+                    -proposal.payload["battery"],
+                    proposal.sender_id,
+                )
+            )
+
+            for proposal in competing_proposals:
+                agent_id = proposal.sender_id
+
+                if agent_id in assigned_agents:
+                    continue
+
+                candidate = self._agents.get(agent_id)
+
+                if candidate is None:
+                    continue
+
+                # Revalidate immediately before assignment.
+                is_valid, _ = self._validate_proposal(proposal)
+
+                if not is_valid:
+                    continue
+
+                try:
+                    self.task_manager.assign_task(
+                        task.task_id,
+                        agent_id,
+                    )
+                except ValueError:
+                    continue
+
+                candidate.status = "assigned"
+                assigned_agents.add(agent_id)
+
+                assignments.append(
+                    (task.task_id, agent_id)
+                )
+
+                break
+
+        return assignments
+
     def step(
         self,
     ) -> dict[str, list[CommunicationMessage]]:
-        """Advance one tick, collect messages and respond to proposals."""
+        """Advance one tick, process messages and finalize when drained."""
 
         if not self._started:
             raise RuntimeError(
                 "Call start() before advancing the allocator."
+            )
+
+        if self._finalized:
+            raise RuntimeError(
+                "This allocation round has already finished."
             )
 
         self.message_bus.advance_tick()
@@ -375,6 +550,12 @@ class MessageDrivenAllocator:
             received[agent_id] = messages
 
             for message in messages:
-                self._respond_to_proposal(agent_id, message)
+                if message.message_type == MessageType.TASK_PROPOSAL:
+                    self._respond_to_proposal(agent_id, message)
+                else:
+                    self._process_response(agent_id, message)
+
+        if self._communications_drained():
+            self._finalize_assignments()
 
         return received

@@ -274,7 +274,7 @@ def test_acceptance_messages_reference_original_proposal(
         )
 
 
-def test_acceptance_does_not_assign_task(setup_protocol):
+def test_acceptance_leads_to_task_assignment(setup_protocol):
     allocator = setup_protocol["allocator"]
     task = setup_protocol["task"]
 
@@ -282,8 +282,8 @@ def test_acceptance_does_not_assign_task(setup_protocol):
     allocator.step()
     allocator.step()
 
-    assert task.assigned_agent_id is None
-    assert task.status.value == "pending"
+    assert task.assigned_agent_id == "DR-102"
+    assert task.status.value == "assigned"
 
 
 def test_proposal_response_is_sent_to_original_sender(
@@ -310,6 +310,8 @@ def test_allocator_waits_for_response_delivery(setup_protocol):
     allocator.step()
 
     assert allocator.is_finished is True
+
+
 def test_allocator_rejects_proposal_for_assigned_task(
     setup_protocol,
 ):

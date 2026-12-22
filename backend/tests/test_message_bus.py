@@ -148,6 +148,7 @@ def test_broadcast_delivers_to_all_neighbors(setup_bus):
 
     message = create_broadcast()
     bus.broadcast(message)
+
     assert bus.advance_tick() == 2
 
     drone_messages = bus.receive("drone_02")
@@ -308,3 +309,103 @@ def test_advance_tick_updates_clock(setup_bus):
 
     bus.advance_tick()
     assert bus.current_tick == 2
+
+
+# Packet-loss and reproducibility tests
+
+
+def test_message_bus_accepts_seed(setup_bus):
+    network, _ = setup_bus
+
+    bus = MessageBus(network, seed=42)
+
+    assert bus.current_tick == 0
+
+
+def test_message_bus_rejects_invalid_seed(setup_bus):
+    network, _ = setup_bus
+
+    with pytest.raises(TypeError):
+        MessageBus(network, seed="invalid")
+
+
+def test_reliability_one_guarantees_delivery(setup_bus):
+    network, _ = setup_bus
+    network.get_link("drone_01", "robot_01").reliability = 1.0
+
+    bus = MessageBus(network, seed=42)
+    message = create_message()
+
+    bus.send(message)
+
+    assert bus.advance_tick() == 1
+    assert bus.receive("robot_01") == [message]
+    assert bus.packet_loss_count == 0
+
+
+def test_reliability_zero_always_drops_message(setup_bus):
+    network, _ = setup_bus
+    network.get_link("drone_01", "robot_01").reliability = 0.0
+
+    bus = MessageBus(network, seed=42)
+
+    bus.send(create_message())
+
+    assert bus.advance_tick() == 0
+    assert bus.receive("robot_01") == []
+    assert bus.packet_loss_count == 1
+
+
+def test_packet_loss_count_tracks_lost_deliveries(setup_bus):
+    network, _ = setup_bus
+    network.get_link("drone_01", "robot_01").reliability = 0.0
+
+    bus = MessageBus(network, seed=42)
+
+    bus.send(create_message())
+    bus.advance_tick()
+
+    assert bus.packet_loss_count == 1
+
+
+def test_broadcast_tracks_packet_loss_per_receiver(setup_bus):
+    network, _ = setup_bus
+
+    network.get_link("drone_01", "robot_01").reliability = 0.0
+    network.get_link("drone_01", "drone_02").reliability = 1.0
+
+    bus = MessageBus(network, seed=42)
+    message = create_broadcast()
+
+    bus.broadcast(message)
+
+    assert bus.advance_tick() == 1
+    assert bus.receive("drone_02") == [message]
+    assert bus.receive("robot_01") == []
+    assert bus.packet_loss_count == 1
+
+
+def test_same_seed_produces_same_delivery_results():
+    def run_experiment():
+        network = CommunicationNetwork()
+        network.add_agent("drone_01")
+        network.add_agent("robot_01")
+        network.add_link(
+            "drone_01",
+            "robot_01",
+            reliability=0.5,
+        )
+
+        bus = MessageBus(network, seed=123)
+
+        for _ in range(20):
+            bus.send(create_message())
+
+        results = []
+
+        for _ in range(20):
+            results.append(bus.advance_tick())
+
+        return results, bus.packet_loss_count
+
+    assert run_experiment() == run_experiment()

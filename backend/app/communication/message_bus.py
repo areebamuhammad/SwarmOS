@@ -2,6 +2,7 @@
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from math import ceil
+import random
 
 from backend.app.communication.message import CommunicationMessage
 from backend.app.communication.network import CommunicationNetwork
@@ -19,14 +20,25 @@ class PendingDelivery:
 
 
 class MessageBus:
-    """Schedules and delivers messages using simulated network latency."""
+    """Schedules messages with simulated latency and packet loss."""
 
-    def __init__(self, network: CommunicationNetwork) -> None:
+    def __init__(
+        self,
+        network: CommunicationNetwork,
+        seed: int | None = None,
+    ) -> None:
         if not isinstance(network, CommunicationNetwork):
             raise TypeError("network must be a CommunicationNetwork.")
 
+        if seed is not None and (
+            isinstance(seed, bool) or not isinstance(seed, int)
+        ):
+            raise TypeError("seed must be an integer or None.")
+
         self.network = network
         self.current_tick = 0
+
+        self._rng = random.Random(seed)
 
         self._queues: dict[str, deque[CommunicationMessage]] = defaultdict(deque)
         self._pending: list[PendingDelivery] = []
@@ -34,6 +46,7 @@ class MessageBus:
         self._logged_ids: set[str] = set()
         self._delivery_log: list[CommunicationMessage] = []
         self._sequence = 0
+        self._packet_loss_count = 0
 
     @property
     def delivery_log(self) -> tuple[CommunicationMessage, ...]:
@@ -44,6 +57,11 @@ class MessageBus:
     def pending_deliveries(self) -> int:
         """Number of individual receiver deliveries still scheduled."""
         return len(self._pending)
+
+    @property
+    def packet_loss_count(self) -> int:
+        """Number of deliveries lost due to link unreliability."""
+        return self._packet_loss_count
 
     def send(self, message: CommunicationMessage) -> bool:
         if not isinstance(message, CommunicationMessage):
@@ -120,7 +138,7 @@ class MessageBus:
         )
 
     def advance_tick(self) -> int:
-        """Advance the clock and deliver messages whose latency has elapsed."""
+        """Advance time and attempt delivery of due messages."""
         self.current_tick += 1
 
         remaining: list[PendingDelivery] = []
@@ -140,6 +158,15 @@ class MessageBus:
                 delivery.sender_id,
                 delivery.receiver_id,
             ):
+                continue
+
+            link = self.network.get_link(
+                delivery.sender_id,
+                delivery.receiver_id,
+            )
+
+            if self._rng.random() >= link.reliability:
+                self._packet_loss_count += 1
                 continue
 
             self._queues[delivery.receiver_id].append(delivery.message)

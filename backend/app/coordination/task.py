@@ -124,3 +124,23 @@ class Task:
             raise ValueError("This task cannot be cancelled.")
 
         self.status = TaskStatus.CANCELLED
+
+    def release(self, agent_id: str) -> None:
+        """Return an agent's unfinished task to the pending queue."""
+
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Agent ID must be a non-empty string.")
+
+        agent_id = agent_id.strip()
+
+        if self.assigned_agent_id != agent_id:
+            raise ValueError("This task is not assigned to this agent.")
+
+        if self.status not in (
+            TaskStatus.ASSIGNED,
+            TaskStatus.IN_PROGRESS,
+        ):
+            raise ValueError("Only active assignments can be released.")
+
+        self.assigned_agent_id = None
+        self.status = TaskStatus.PENDING

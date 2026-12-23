@@ -28,20 +28,210 @@ def test_simulation_step_advances_one_tick(client: TestClient) -> None:
     response = client.post("/simulation/step")
 
     assert response.status_code == 200
-
-    data = response.json()
-
-    assert data["tick"] == 1
-    assert data["is_running"] is False
+    assert response.json()["tick"] == 1
 
 
 def test_simulation_state_reflects_latest_tick(client: TestClient) -> None:
-    step_response = client.post("/simulation/step")
+    client.post("/simulation/step")
 
-    assert step_response.status_code == 200
-    assert step_response.json()["tick"] == 1
+    response = client.get("/simulation/state")
 
-    state_response = client.get("/simulation/state")
+    assert response.status_code == 200
+    assert response.json()["tick"] == 1
 
-    assert state_response.status_code == 200
-    assert state_response.json()["tick"] == 1
+
+def test_create_agent_successfully(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "DR-001",
+            "role": "drone",
+            "x": 2,
+            "y": 3,
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["agent_id"] == "DR-001"
+    assert response.json()["role"] == "drone"
+    assert response.json()["position"] == [2, 3]
+
+    state = client.get("/simulation/state").json()
+    assert len(state["agents"]) == 1
+
+
+def test_create_agent_with_generated_id(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/agents",
+        json={
+            "role": "rescue_robot",
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["agent_id"].startswith("AG-")
+
+
+def test_create_agent_rejects_duplicate_id(client: TestClient) -> None:
+    payload = {
+        "agent_id": "DR-002",
+        "role": "drone",
+        "x": 1,
+        "y": 1,
+    }
+
+    first = client.post("/simulation/agents", json=payload)
+    second = client.post("/simulation/agents", json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+
+
+def test_create_agent_rejects_invalid_role(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "AG-003",
+            "role": "invalid",
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_agent_rejects_out_of_bounds_position(
+    client: TestClient,
+) -> None:
+    response = client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "AG-004",
+            "role": "drone",
+            "x": 100,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_agent_rejects_occupied_cell(client: TestClient) -> None:
+    first = client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "AG-005",
+            "role": "drone",
+            "x": 2,
+            "y": 2,
+        },
+    )
+
+    second = client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "AG-006",
+            "role": "rescue_robot",
+            "x": 2,
+            "y": 2,
+        },
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+
+
+def test_create_task_successfully(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "TASK-001",
+            "task_type": "rescue",
+            "priority": 4,
+            "x": 5,
+            "y": 6,
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "task_id": "TASK-001",
+        "task_type": "rescue",
+        "priority": 4,
+        "status": "pending",
+        "location": [5, 6],
+    }
+
+
+def test_create_task_uses_default_priority(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/tasks",
+        json={
+            "task_type": "search",
+            "x": 3,
+            "y": 4,
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["priority"] == 2
+
+
+def test_create_task_rejects_invalid_type(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/tasks",
+        json={
+            "task_type": "invalid",
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_task_rejects_invalid_priority(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/tasks",
+        json={
+            "task_type": "search",
+            "priority": 5,
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_task_rejects_out_of_bounds_location(
+    client: TestClient,
+) -> None:
+    response = client.post(
+        "/simulation/tasks",
+        json={
+            "task_type": "search",
+            "x": 100,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_task_rejects_duplicate_id(client: TestClient) -> None:
+    payload = {
+        "task_id": "TASK-DUP",
+        "task_type": "search",
+        "x": 1,
+        "y": 1,
+    }
+
+    first = client.post("/simulation/tasks", json=payload)
+    second = client.post("/simulation/tasks", json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 409

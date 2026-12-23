@@ -1,11 +1,38 @@
+
 from dataclasses import asdict
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
+
+from backend.app.agents.rescue_agent import RescueAgent
+from backend.app.coordination.task import Task, TaskPriority, TaskType
 
 router = APIRouter(
     prefix="/simulation",
     tags=["Simulation"],
 )
+
+
+class AgentCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: StrictStr | None = None
+    role: StrictStr
+    x: StrictInt
+    y: StrictInt
+    battery: StrictInt | StrictFloat = Field(default=100.0, ge=0, le=100)
+    health: StrictInt | StrictFloat = Field(default=100.0, ge=0, le=100)
+
+
+class TaskCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: StrictStr | None = None
+    task_type: TaskType
+    priority: TaskPriority = TaskPriority.MEDIUM
+    x: StrictInt = Field(ge=0)
+    y: StrictInt = Field(ge=0)
 
 
 @router.get("/state")
@@ -15,6 +42,135 @@ async def get_simulation_state(request: Request) -> dict:
     engine = request.app.state.simulation_engine
 
     return asdict(engine.get_snapshot())
+
+
+@router.post("/agents", status_code=201)
+async def create_agent(
+    payload: AgentCreateRequest,
+    request: Request,
+) -> dict:
+    """Create and place a rescue agent in the simulation."""
+
+    engine = request.app.state.simulation_engine
+
+    if payload.role not in ("drone", "rescue_robot", "supply_unit"):
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid agent role.",
+        )
+
+    if not (
+        0 <= payload.x < engine.world.width
+        and 0 <= payload.y < engine.world.height
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Agent position is outside the simulation world.",
+        )
+
+    agent_id = (
+        payload.agent_id.strip()
+        if payload.agent_id is not None
+        else f"AG-{uuid4()}"
+    )
+
+    if not agent_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Agent ID must be a non-empty string.",
+        )
+
+    if any(
+        agent.agent_id == agent_id
+        for agent in engine.list_agents()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Agent ID already exists.",
+        )
+
+    cell = engine.world.grid[payload.x, payload.y]
+
+    if cell.capacity is not None and len(cell.agents) >= cell.capacity:
+        raise HTTPException(
+            status_code=409,
+            detail="Requested grid cell is occupied.",
+        )
+
+    try:
+        agent = RescueAgent(
+            model=engine.world,
+            agent_id=agent_id,
+            role=payload.role,
+            battery=payload.battery,
+            health=payload.health,
+        )
+        agent.place_at(cell)
+        engine.register_agent(agent)
+
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "agent_id": agent.agent_id,
+        "role": agent.role,
+        "status": agent.status,
+        "battery": agent.battery,
+        "health": agent.health,
+        "position": [payload.x, payload.y],
+    }
+
+
+@router.post("/tasks", status_code=201)
+async def create_task(
+    payload: TaskCreateRequest,
+    request: Request,
+) -> dict:
+    """Create and register a disaster-response task."""
+
+    engine = request.app.state.simulation_engine
+
+    if not (
+        0 <= payload.x < engine.world.width
+        and 0 <= payload.y < engine.world.height
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Task location is outside the simulation world.",
+        )
+
+    try:
+        task = Task(
+            task_type=payload.task_type,
+            priority=payload.priority,
+            location=(payload.x, payload.y),
+            task_id=payload.task_id,
+        )
+
+        engine.register_task(task)
+
+    except ValueError as exc:
+        message = str(exc)
+
+        status_code = (
+            409 if "already registered" in message else 422
+        )
+
+        raise HTTPException(
+            status_code=status_code,
+            detail=message,
+        ) from exc
+
+    return {
+        "task_id": task.task_id,
+        "task_type": task.task_type.value,
+        "priority": task.priority.value,
+        "status": task.status.value,
+        "location": list(task.location),
+    }
 
 
 @router.post("/step")

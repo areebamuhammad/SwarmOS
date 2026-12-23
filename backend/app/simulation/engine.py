@@ -3,146 +3,16 @@ from dataclasses import dataclass
 from math import isfinite
 
 from backend.app.agents.rescue_agent import RescueAgent
-from backend.app.coordination.task import Task
-from backend.app.coordination.task_manager import TaskManager
-from backend.app.simulation.world import DisasterWorld
-
-
-@dataclass(frozen=True, slots=True)
-class SimulationConfig:
-    """Validated configuration for a SwarmOS simulation."""
-
-    movement_battery_cost: float = 1.0
-    working_battery_cost: float = 0.5
-
-    search_work_ticks: int = 3
-    rescue_work_ticks: int = 5
-    supply_delivery_work_ticks: int = 3
-
-    def __post_init__(self) -> None:
-        for name, value in (
-            ("movement_battery_cost", self.movement_battery_cost),
-            ("working_battery_cost", self.working_battery_cost),
-        ):
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not isfinite(value)
-                or value < 0
-            ):
-                raise ValueError(
-                    f"{name} must be a finite, non-negative number."
-                )
-
-        for name, value in (
-            ("search_work_ticks", self.search_work_ticks),
-            ("rescue_work_ticks", self.rescue_work_ticks),
-            ("supply_delivery_work_ticks", self.supply_delivery_work_ticks),
-        ):
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, int)
-                or value <= 0
-            ):
-                raise ValueError(
-                    f"{name} must be a positive integer."
-                )
-
-
-class SimulationEngine:
-    """Coordinates the state and lifecycle of a SwarmOS simulation."""
-
-    def __init__(
-        self,
-        world: DisasterWorld,
-        task_manager: TaskManager | None = None,
-        config: SimulationConfig | None = None,
-    ) -> None:
-        if not isinstance(world, DisasterWorld):
-            raise TypeError("world must be a DisasterWorld instance.")
-
-        if task_manager is not None and not isinstance(
-            task_manager, TaskManager
-        ):
-            raise TypeError("task_manager must be a TaskManager instance.")
-
-        if config is not None and not isinstance(config, SimulationConfig):
-            raise TypeError("config must be a SimulationConfig instance.")
-
-        self.world = world
-        self.task_manager = task_manager or TaskManager()
-        self.config = config or SimulationConfig()
-
-        self.current_tick = 0
-        self.is_running = False
-
-        self._agents: dict[str, RescueAgent] = {}
-
-    def register_agent(self, agent: RescueAgent) -> None:
-        """Register an existing agent with this simulation engine."""
-
-        if not isinstance(agent, RescueAgent):
-            raise TypeError("agent must be a RescueAgent instance.")
-
-        if agent.model is not self.world:
-            raise ValueError(
-                "Agent must belong to this simulation's world."
-            )
-
-        if agent.agent_id in self._agents:
-            raise ValueError(
-                f"Agent '{agent.agent_id}' is already registered."
-            )
-
-        self._agents[agent.agent_id] = agent
-
-    def get_agent(self, agent_id: str) -> RescueAgent:
-        """Retrieve a registered agent by its ID."""
-
-        if not isinstance(agent_id, str) or not agent_id.strip():
-            raise ValueError("Agent ID must be a non-empty string.")
-
-        normalized_id = agent_id.strip()
-
-        try:
-            return self._agents[normalized_id]
-        except KeyError:
-            raise ValueError(
-                f"Agent '{normalized_id}' is not registered."
-            ) from None
-
-    def list_agents(self) -> list[RescueAgent]:
-        """Return a copy of all registered agents."""
-
-        return list(self._agents.values())
-
-    def register_task(self, task: Task) -> None:
-        """Register a task after validating its world coordinates."""
-
-        if not isinstance(task, Task):
-            raise TypeError("task must be a Task instance.")
-
-        x, y = task.location
-
-        if not (
-            0 <= x < self.world.width
-            and 0 <= y < self.world.height
-        ):
-            raise ValueError(
-                "Task location is outside the simulation world."
-            )
-
-        self.task_manager.register_task(task)
-
-from dataclasses import dataclass
-from math import isfinite
-
-from backend.app.agents.rescue_agent import RescueAgent
 from backend.app.algorithms.movement import move_agent
 from backend.app.algorithms.pathfinding import find_path
 from backend.app.coordination.centralized import CentralizedAllocator
 from backend.app.coordination.task import Task, TaskStatus, TaskType
 from backend.app.coordination.task_manager import TaskManager
+from backend.app.simulation.state import (
+    AgentSnapshot,
+    SimulationSnapshot,
+    TaskSnapshot,
+)
 from backend.app.simulation.world import DisasterWorld
 
 
@@ -396,3 +266,47 @@ class SimulationEngine:
             key=lambda item: item.agent_id,
         ):
             self._process_agent(agent)
+
+    def get_snapshot(self) -> SimulationSnapshot:
+        """Return an immutable snapshot of the current simulation state."""
+
+        agents = tuple(
+            AgentSnapshot(
+                agent_id=agent.agent_id,
+                role=agent.role,
+                status=agent.status,
+                battery=agent.battery,
+                health=agent.health,
+                position=(
+                    agent.cell.coordinate
+                    if agent.cell is not None
+                    else None
+                ),
+            )
+            for agent in sorted(
+                self._agents.values(),
+                key=lambda item: item.agent_id,
+            )
+        )
+
+        tasks = tuple(
+            TaskSnapshot(
+                task_id=task.task_id,
+                task_type=task.task_type.value,
+                priority=task.priority.value,
+                status=task.status.value,
+                location=task.location,
+                assigned_agent_id=task.assigned_agent_id,
+            )
+            for task in sorted(
+                self.task_manager.list_tasks(),
+                key=lambda item: item.task_id,
+            )
+        )
+
+        return SimulationSnapshot(
+            tick=self.current_tick,
+            is_running=self.is_running,
+            agents=agents,
+            tasks=tasks,
+        )

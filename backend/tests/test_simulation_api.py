@@ -235,3 +235,69 @@ def test_create_task_rejects_duplicate_id(client: TestClient) -> None:
 
     assert first.status_code == 201
     assert second.status_code == 409
+
+def test_simulation_start_sets_running_state(client: TestClient) -> None:
+    response = client.post("/simulation/start")
+
+    assert response.status_code == 200
+    assert response.json() == {"is_running": True}
+
+    state = client.get("/simulation/state").json()
+    assert state["is_running"] is True
+
+
+def test_simulation_pause_clears_running_state(client: TestClient) -> None:
+    client.post("/simulation/start")
+
+    response = client.post("/simulation/pause")
+
+    assert response.status_code == 200
+    assert response.json() == {"is_running": False}
+
+    state = client.get("/simulation/state").json()
+    assert state["is_running"] is False
+
+
+def test_simulation_reset_clears_agents_tasks_and_tick(
+    client: TestClient,
+) -> None:
+    client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "RESET-AGENT",
+            "role": "drone",
+            "x": 1,
+            "y": 1,
+        },
+    )
+    client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "RESET-TASK",
+            "task_type": "search",
+            "x": 3,
+            "y": 3,
+        },
+    )
+    client.post("/simulation/step")
+    client.post("/simulation/start")
+
+    response = client.post("/simulation/reset")
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["tick"] == 0
+    assert data["is_running"] is False
+    assert data["agents"] == []
+    assert data["tasks"] == []
+
+
+def test_simulation_reset_preserves_terrain(client: TestClient) -> None:
+    engine = client.app.state.simulation_engine
+    engine.world.set_terrain(2, 3, 2)
+
+    response = client.post("/simulation/reset")
+
+    assert response.status_code == 200
+    assert engine.world.get_terrain(2, 3).value == 2

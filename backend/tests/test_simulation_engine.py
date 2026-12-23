@@ -238,7 +238,7 @@ def create_task(task_id="task-1", location=(5, 5)):
 
 def test_engine_registers_task():
     engine = SimulationEngine(DisasterWorld())
-    task = create_task()
+    task = create_task(location=(1, 1))
 
     engine.register_task(task)
 
@@ -447,3 +447,41 @@ def test_agent_is_disabled_when_battery_is_insufficient_for_work():
     assert agent.battery == pytest.approx(0.5)
     assert task.status == TaskStatus.PENDING
     assert task.assigned_agent_id is None
+def test_engine_start_and_pause():
+    engine = SimulationEngine(DisasterWorld())
+
+    engine.start()
+
+    assert engine.is_running is True
+
+    engine.pause()
+
+    assert engine.is_running is False
+
+
+def test_engine_reset_clears_simulation_state_and_preserves_terrain():
+    world = DisasterWorld(width=5, height=5)
+    world.set_terrain(2, 3, 2)
+
+    engine = SimulationEngine(world)
+
+    agent = create_agent(world)
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = create_task(location=(1, 1))
+    engine.register_task(task)
+
+    engine.current_tick = 10
+    engine.is_running = True
+
+    engine.reset()
+
+    assert engine.current_tick == 0
+    assert engine.is_running is False
+    assert engine.list_agents() == []
+    assert engine.task_manager.list_tasks() == []
+    assert world.get_terrain(2, 3).value == 2
+    assert world.width == 5
+    assert world.height == 5
+    assert len(world.agents) == 0

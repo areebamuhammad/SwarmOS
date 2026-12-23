@@ -91,6 +91,31 @@ class SimulationEngine:
 
         self._allocator = CentralizedAllocator(self.task_manager)
 
+    def start(self) -> None:
+        """Mark the simulation as running."""
+
+        self.is_running = True
+
+    def pause(self) -> None:
+        """Pause simulation playback."""
+
+        self.is_running = False
+
+    def reset(self) -> None:
+        """Remove agents and tasks while preserving the world and terrain."""
+
+        for agent in list(self._agents.values()):
+            agent.remove()
+
+        self._agents.clear()
+        self._task_work_remaining.clear()
+
+        self.task_manager = TaskManager()
+        self._allocator = CentralizedAllocator(self.task_manager)
+
+        self.current_tick = 0
+        self.is_running = False
+
     def register_agent(self, agent: RescueAgent) -> None:
         """Register an existing agent with this simulation engine."""
 

@@ -44,6 +44,40 @@ async def get_simulation_state(request: Request) -> dict:
     return asdict(engine.get_snapshot())
 
 
+@router.post("/start")
+async def start_simulation(request: Request) -> dict:
+    """Set the simulation playback state to running."""
+
+    engine = request.app.state.simulation_engine
+    engine.start()
+
+    return {
+        "is_running": engine.is_running,
+    }
+
+
+@router.post("/pause")
+async def pause_simulation(request: Request) -> dict:
+    """Pause simulation playback."""
+
+    engine = request.app.state.simulation_engine
+    engine.pause()
+
+    return {
+        "is_running": engine.is_running,
+    }
+
+
+@router.post("/reset")
+async def reset_simulation(request: Request) -> dict:
+    """Reset simulation state while preserving world terrain."""
+
+    engine = request.app.state.simulation_engine
+    engine.reset()
+
+    return asdict(engine.get_snapshot())
+
+
 @router.post("/agents", status_code=201)
 async def create_agent(
     payload: AgentCreateRequest,

@@ -1,0 +1,449 @@
+
+import pytest
+
+from backend.app.coordination.task_manager import TaskManager
+from backend.app.simulation.engine import SimulationConfig, SimulationEngine
+from backend.app.simulation.world import DisasterWorld
+from backend.app.coordination.task import Task, TaskType
+
+
+def test_default_config_values():
+    config = SimulationConfig()
+
+    assert config.movement_battery_cost == 1.0
+    assert config.working_battery_cost == 0.5
+    assert config.search_work_ticks == 3
+    assert config.rescue_work_ticks == 5
+    assert config.supply_delivery_work_ticks == 3
+
+
+def test_custom_config_values():
+    config = SimulationConfig(
+        movement_battery_cost=2.0,
+        working_battery_cost=1.5,
+        search_work_ticks=4,
+        rescue_work_ticks=6,
+        supply_delivery_work_ticks=2,
+    )
+
+    assert config.movement_battery_cost == 2.0
+    assert config.working_battery_cost == 1.5
+    assert config.search_work_ticks == 4
+    assert config.rescue_work_ticks == 6
+    assert config.supply_delivery_work_ticks == 2
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("movement_battery_cost", -1),
+        ("movement_battery_cost", float("inf")),
+        ("movement_battery_cost", float("nan")),
+        ("working_battery_cost", -1),
+        ("working_battery_cost", float("inf")),
+        ("working_battery_cost", float("nan")),
+    ],
+)
+def test_config_rejects_invalid_battery_costs(field, value):
+    with pytest.raises(ValueError):
+        SimulationConfig(**{field: value})
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("search_work_ticks", 0),
+        ("search_work_ticks", -1),
+        ("search_work_ticks", 1.5),
+        ("search_work_ticks", True),
+        ("rescue_work_ticks", 0),
+        ("rescue_work_ticks", -1),
+        ("rescue_work_ticks", 1.5),
+        ("supply_delivery_work_ticks", 0),
+        ("supply_delivery_work_ticks", -1),
+    ],
+)
+def test_config_rejects_invalid_work_ticks(field, value):
+    with pytest.raises(ValueError):
+        SimulationConfig(**{field: value})
+
+
+def test_config_is_immutable():
+    config = SimulationConfig()
+
+    with pytest.raises(AttributeError):
+        config.search_work_ticks = 10
+
+
+def test_engine_initializes_with_defaults():
+    world = DisasterWorld()
+
+    engine = SimulationEngine(world)
+
+    assert engine.world is world
+    assert isinstance(engine.task_manager, TaskManager)
+    assert isinstance(engine.config, SimulationConfig)
+    assert engine.current_tick == 0
+    assert engine.is_running is False
+
+
+def test_engine_accepts_custom_task_manager():
+    world = DisasterWorld()
+    task_manager = TaskManager()
+
+    engine = SimulationEngine(world, task_manager=task_manager)
+
+    assert engine.task_manager is task_manager
+
+
+def test_engine_accepts_custom_config():
+    world = DisasterWorld()
+    config = SimulationConfig(search_work_ticks=8)
+
+    engine = SimulationEngine(world, config=config)
+
+    assert engine.config is config
+    assert engine.config.search_work_ticks == 8
+
+
+def test_engine_rejects_invalid_world():
+    with pytest.raises(TypeError):
+        SimulationEngine(world="invalid")
+
+
+def test_engine_rejects_invalid_task_manager():
+    with pytest.raises(TypeError):
+        SimulationEngine(DisasterWorld(), task_manager="invalid")
+
+
+def test_engine_rejects_invalid_config():
+    with pytest.raises(TypeError):
+        SimulationEngine(DisasterWorld(), config="invalid")
+
+from backend.app.agents.rescue_agent import RescueAgent
+
+
+def create_agent(world, agent_id="drone-1", role="drone"):
+    return RescueAgent(
+        model=world,
+        agent_id=agent_id,
+        role=role,
+    )
+
+
+def test_engine_registers_agent():
+    world = DisasterWorld()
+    engine = SimulationEngine(world)
+    agent = create_agent(world)
+
+    engine.register_agent(agent)
+
+    assert engine.get_agent("drone-1") is agent
+
+
+def test_engine_rejects_invalid_agent_type():
+    engine = SimulationEngine(DisasterWorld())
+
+    with pytest.raises(TypeError):
+        engine.register_agent("invalid")
+
+
+def test_engine_rejects_agent_from_another_world():
+    world = DisasterWorld()
+    another_world = DisasterWorld()
+
+    engine = SimulationEngine(world)
+    agent = create_agent(another_world)
+
+    with pytest.raises(ValueError):
+        engine.register_agent(agent)
+
+
+def test_engine_rejects_duplicate_registration():
+    world = DisasterWorld()
+    engine = SimulationEngine(world)
+    agent = create_agent(world)
+
+    engine.register_agent(agent)
+
+    with pytest.raises(ValueError):
+        engine.register_agent(agent)
+
+
+def test_engine_lists_registered_agents():
+    world = DisasterWorld()
+    engine = SimulationEngine(world)
+
+    first = create_agent(world, "drone-1")
+    second = create_agent(world, "drone-2")
+
+    engine.register_agent(first)
+    engine.register_agent(second)
+
+    assert engine.list_agents() == [first, second]
+
+
+def test_engine_returns_empty_agent_list_initially():
+    engine = SimulationEngine(DisasterWorld())
+
+    assert engine.list_agents() == []
+
+
+def test_engine_list_agents_returns_copy():
+    world = DisasterWorld()
+    engine = SimulationEngine(world)
+    agent = create_agent(world)
+
+    engine.register_agent(agent)
+
+    agents = engine.list_agents()
+    agents.clear()
+
+    assert engine.list_agents() == [agent]
+
+
+def test_engine_retrieves_agent_with_whitespace():
+    world = DisasterWorld()
+    engine = SimulationEngine(world)
+    agent = create_agent(world)
+
+    engine.register_agent(agent)
+
+    assert engine.get_agent(" drone-1 ") is agent
+
+
+@pytest.mark.parametrize(
+    "agent_id",
+    ["", "   ", None, 123],
+)
+def test_engine_rejects_invalid_agent_lookup(agent_id):
+    engine = SimulationEngine(DisasterWorld())
+
+    with pytest.raises(ValueError):
+        engine.get_agent(agent_id)
+
+
+def test_engine_rejects_unknown_agent_lookup():
+    engine = SimulationEngine(DisasterWorld())
+
+    with pytest.raises(ValueError):
+        engine.get_agent("unknown-agent")
+def create_task(task_id="task-1", location=(5, 5)):
+    return Task(
+        task_type=TaskType.SEARCH,
+        location=location,
+        task_id=task_id,
+    )
+
+
+def test_engine_registers_task():
+    engine = SimulationEngine(DisasterWorld())
+    task = create_task()
+
+    engine.register_task(task)
+
+    assert engine.task_manager.get_task(task.task_id) is task
+
+
+def test_engine_rejects_invalid_task_type():
+    engine = SimulationEngine(DisasterWorld())
+
+    with pytest.raises(TypeError):
+        engine.register_task("invalid")
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        (20, 5),
+        (5, 20),
+        (25, 25),
+    ],
+)
+def test_engine_rejects_task_outside_world(location):
+    engine = SimulationEngine(DisasterWorld())
+    task = create_task(location=location)
+
+    with pytest.raises(ValueError):
+        engine.register_task(task)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        (0, 0),
+        (19, 19),
+    ],
+)
+def test_engine_accepts_task_at_world_boundaries(location):
+    engine = SimulationEngine(DisasterWorld())
+    task = create_task(location=location)
+
+    engine.register_task(task)
+
+    assert engine.task_manager.get_task(task.task_id) is task
+
+
+def test_engine_rejects_duplicate_task_registration():
+    engine = SimulationEngine(DisasterWorld())
+
+    first_task = create_task(task_id="duplicate-task")
+    second_task = create_task(task_id="duplicate-task")
+
+    engine.register_task(first_task)
+
+    with pytest.raises(ValueError):
+        engine.register_task(second_task)
+from backend.app.coordination.task import TaskStatus
+
+
+def test_step_allocates_task_and_moves_agent_one_cell():
+    world = DisasterWorld(width=5, height=5)
+    engine = SimulationEngine(world)
+
+    agent = create_agent(
+        world,
+        agent_id="drone-1",
+        role="drone",
+    )
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(2, 0),
+        task_id="search-1",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert engine.current_tick == 1
+    assert task.status == TaskStatus.ASSIGNED
+    assert task.assigned_agent_id == "drone-1"
+    assert agent.cell is world.grid[(1, 0)]
+    assert agent.status == "moving"
+def test_agent_completes_search_task_after_required_work_ticks():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(search_work_ticks=2)
+    engine = SimulationEngine(world, config=config)
+
+    agent = create_agent(
+        world,
+        agent_id="drone-1",
+        role="drone",
+    )
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(1, 0),
+        task_id="search-complete-1",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert agent.cell is world.grid[(1, 0)]
+    assert task.status == TaskStatus.ASSIGNED
+    assert agent.status == "moving"
+
+    engine.step()
+
+    assert task.status == TaskStatus.IN_PROGRESS
+    assert agent.status == "working"
+
+    engine.step()
+
+    assert task.status == TaskStatus.COMPLETED
+    assert agent.status == "idle"
+    assert agent.battery == pytest.approx(98.0)
+def test_agent_is_disabled_and_task_released_when_battery_is_insufficient():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(movement_battery_cost=1.0)
+    engine = SimulationEngine(world, config=config)
+
+    agent = create_agent(
+        world,
+        agent_id="drone-1",
+        role="drone",
+    )
+    agent.battery = 0.5
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(2, 0),
+        task_id="battery-test-1",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert agent.status == "disabled"
+    assert agent.battery == 0.5
+    assert task.status == TaskStatus.PENDING
+    assert task.assigned_agent_id is None
+def test_agent_starts_task_immediately_when_already_at_destination():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(search_work_ticks=1)
+    engine = SimulationEngine(world, config=config)
+
+    agent = create_agent(
+        world,
+        agent_id="drone-1",
+        role="drone",
+    )
+    agent.place_at(world.grid[(2, 2)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(2, 2),
+        task_id="search-same-location",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert task.status == TaskStatus.COMPLETED
+    assert agent.status == "idle"
+    assert agent.cell is world.grid[(2, 2)]
+def test_agent_is_disabled_when_battery_is_insufficient_for_work():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(
+        movement_battery_cost=1.0,
+        working_battery_cost=1.0,
+        search_work_ticks=2,
+    )
+    engine = SimulationEngine(world, config=config)
+
+    agent = create_agent(
+        world,
+        agent_id="drone-1",
+        role="drone",
+    )
+    agent.battery = 1.5
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(1, 0),
+        task_id="working-battery-test",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert agent.battery == pytest.approx(0.5)
+    assert task.status == TaskStatus.ASSIGNED
+
+    engine.step()
+
+    assert agent.status == "disabled"
+    assert agent.battery == pytest.approx(0.5)
+    assert task.status == TaskStatus.PENDING
+    assert task.assigned_agent_id is None

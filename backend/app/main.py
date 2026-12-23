@@ -1,18 +1,37 @@
 
 from fastapi import FastAPI
 
-app = FastAPI(
-    title="SwarmOS API",
-    description="Backend API for the SwarmOS disaster-response simulation.",
-    version="0.1.0",
-)
+from backend.app.api.simulation import router as simulation_router
+from backend.app.simulation.engine import SimulationEngine
+from backend.app.simulation.world import DisasterWorld
 
 
-@app.get("/health", tags=["System"])
-async def health_check() -> dict[str, str]:
-    """Return the current API health status."""
-    return {
-        "status": "healthy",
-        "service": "SwarmOS API",
-        "environment": "simulation",
-    }
+def create_app() -> FastAPI:
+    """Create a FastAPI application with an isolated simulation engine."""
+
+    application = FastAPI(
+        title="SwarmOS API",
+        description="Backend API for the SwarmOS disaster-response simulation.",
+        version="0.1.0",
+    )
+
+    application.state.simulation_engine = SimulationEngine(
+        world=DisasterWorld(),
+    )
+
+    application.include_router(simulation_router)
+
+    @application.get("/health", tags=["System"])
+    async def health_check() -> dict[str, str]:
+        """Return the current API health status."""
+
+        return {
+            "status": "healthy",
+            "service": "SwarmOS API",
+            "environment": "simulation",
+        }
+
+    return application
+
+
+app = create_app()

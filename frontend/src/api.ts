@@ -1,9 +1,7 @@
+
 export type AgentRole = 'drone' | 'rescue_robot' | 'supply_unit'
-
 export type TaskType = 'search' | 'rescue' | 'supply_delivery'
-
 export type TaskPriority = 1 | 2 | 3 | 4
-
 export interface AgentSnapshot {
   agent_id: string
   role: string
@@ -27,6 +25,18 @@ export interface SimulationSnapshot {
   is_running: boolean
   agents: AgentSnapshot[]
   tasks: TaskSnapshot[]
+}
+
+export interface TerrainCell {
+  x: number
+  y: number
+  terrain: number
+}
+
+export interface TerrainSnapshot {
+  width: number
+  height: number
+  cells: TerrainCell[]
 }
 
 export interface CreateAgentRequest {
@@ -88,6 +98,9 @@ async function apiRequest<T>(
 
 export const getSimulationState = () =>
   apiRequest<SimulationSnapshot>('/simulation/state')
+
+export const getSimulationTerrain = () =>
+  apiRequest<TerrainSnapshot>('/simulation/terrain')
 
 export const startSimulation = () =>
   apiRequest<{ is_running: boolean }>('/simulation/start', 'POST')

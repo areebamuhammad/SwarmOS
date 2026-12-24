@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.simulation import router as simulation_router
 from backend.app.simulation.engine import SimulationEngine
+from backend.app.simulation.terrain_layout import initialize_disaster_terrain
 from backend.app.simulation.world import DisasterWorld
 
 
@@ -24,8 +25,11 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type"],
     )
 
+    world = DisasterWorld()
+    initialize_disaster_terrain(world)
+
     application.state.simulation_engine = SimulationEngine(
-        world=DisasterWorld(),
+        world=world,
     )
 
     application.include_router(simulation_router)

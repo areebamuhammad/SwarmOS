@@ -44,6 +44,27 @@ async def get_simulation_state(request: Request) -> dict:
     return asdict(engine.get_snapshot())
 
 
+@router.get("/terrain")
+async def get_simulation_terrain(request: Request) -> dict:
+    """Return the complete terrain grid for frontend rendering."""
+
+    world = request.app.state.simulation_engine.world
+
+    return {
+        "width": world.width,
+        "height": world.height,
+        "cells": [
+            {
+                "x": x,
+                "y": y,
+                "terrain": int(world.get_terrain(x, y)),
+            }
+            for y in range(world.height)
+            for x in range(world.width)
+        ],
+    }
+
+
 @router.post("/start")
 async def start_simulation(request: Request) -> dict:
     """Set the simulation playback state to running."""

@@ -24,6 +24,37 @@ def test_simulation_state_returns_initial_snapshot(client: TestClient) -> None:
     assert data["tasks"] == []
 
 
+def test_simulation_terrain_returns_complete_grid(client: TestClient) -> None:
+    response = client.get("/simulation/terrain")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["width"] == 20
+    assert data["height"] == 20
+    assert len(data["cells"]) == 400
+
+
+def test_simulation_terrain_returns_expected_terrain_types(
+    client: TestClient,
+) -> None:
+    response = client.get("/simulation/terrain")
+
+    assert response.status_code == 200
+
+    cells = {
+        (cell["x"], cell["y"]): cell["terrain"]
+        for cell in response.json()["cells"]
+    }
+
+    assert cells[(0, 0)] == 1
+    assert cells[(10, 3)] == 2
+    assert cells[(7, 10)] == 3
+    assert cells[(12, 12)] == 4
+    assert cells[(14, 4)] == 5
+
+
 def test_simulation_step_advances_one_tick(client: TestClient) -> None:
     response = client.post("/simulation/step")
 
@@ -235,6 +266,7 @@ def test_create_task_rejects_duplicate_id(client: TestClient) -> None:
 
     assert first.status_code == 201
     assert second.status_code == 409
+
 
 def test_simulation_start_sets_running_state(client: TestClient) -> None:
     response = client.post("/simulation/start")

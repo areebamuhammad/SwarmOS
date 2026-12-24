@@ -333,3 +333,117 @@ def test_simulation_reset_preserves_terrain(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert engine.world.get_terrain(2, 3).value == 2
+
+
+def test_simulation_metrics_returns_baseline_for_empty_simulation(
+    client: TestClient,
+) -> None:
+    response = client.get("/simulation/metrics")
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["started_task_count"] == 0
+    assert data["unstarted_task_count"] == 0
+    assert data["mean_response_time_started"] is None
+    assert data["mean_response_time_censored"] is None
+    assert data["total_task_count"] == 0
+    assert data["completed_task_count"] == 0
+    assert data["completion_rate"] is None
+    assert data["priority_weighted_completion_rate"] is None
+    assert data["priority_weighted_on_time_completion_rate"] is None
+    assert data["tasks_without_deadline"] == 0
+    assert data["total_energy_spent"] == 0.0
+    assert data["energy_per_completed_task"] is None
+    assert data["agent_fairness_jain"] is None
+    assert data["allocated_task_count"] == 0
+    assert data["current_allocation_rate"] is None
+    assert data["messages_delivered"] is None
+    assert data["packet_loss_count"] is None
+    assert data["messages_per_completed_task"] is None
+
+
+def test_simulation_metrics_reflects_steps_and_resets(
+    client: TestClient,
+) -> None:
+    client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "METRIC-DRONE",
+            "role": "drone",
+            "x": 1,
+            "y": 1,
+        },
+    )
+    client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "METRIC-TASK",
+            "task_type": "search",
+            "priority": 3,
+            "x": 2,
+            "y": 1,
+        },
+    )
+
+    client.post("/simulation/step")
+
+    response = client.get("/simulation/metrics")
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["total_task_count"] == 1
+    assert data["allocated_task_count"] == 1
+    assert data["current_allocation_rate"] == pytest.approx(1.0)
+    assert data["total_energy_spent"] == pytest.approx(1.0)
+    assert data["messages_delivered"] is None
+    assert data["packet_loss_count"] is None
+    assert data["messages_per_completed_task"] is None
+
+    client.post("/simulation/reset")
+
+    reset_data = client.get("/simulation/metrics").json()
+    assert reset_data["total_task_count"] == 0
+    assert reset_data["allocated_task_count"] == 0
+    assert reset_data["current_allocation_rate"] is None
+    assert reset_data["total_energy_spent"] == 0.0
+    assert reset_data["messages_delivered"] is None
+
+
+def test_simulation_metrics_after_task_completion(
+    client: TestClient,
+) -> None:
+    client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "DONE-DRONE",
+            "role": "drone",
+            "x": 1,
+            "y": 1,
+        },
+    )
+    client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "DONE-TASK",
+            "task_type": "search",
+            "priority": 2,
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    for _ in range(10):
+        state = client.post("/simulation/step").json()
+        if state["tasks"][0]["status"] == "completed":
+            break
+
+    response = client.get("/simulation/metrics")
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["completed_task_count"] == 1
+    assert data["completion_rate"] == pytest.approx(1.0)
+    assert data["energy_per_completed_task"] is not None
+    assert data["energy_per_completed_task"] >= 0.0
+    assert data["agent_fairness_jain"] == pytest.approx(1.0)

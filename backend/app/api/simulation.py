@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
 
 from backend.app.agents.rescue_agent import RescueAgent
+from backend.app.analytics.metrics import compute_metrics
 from backend.app.coordination.task import Task, TaskPriority, TaskType
 
 router = APIRouter(
@@ -42,6 +43,24 @@ async def get_simulation_state(request: Request) -> dict:
     engine = request.app.state.simulation_engine
 
     return asdict(engine.get_snapshot())
+
+
+@router.get("/metrics")
+async def get_simulation_metrics(request: Request) -> dict:
+    """Return evaluation metrics computed from the current snapshot."""
+
+    engine = request.app.state.simulation_engine
+    snapshot = engine.get_snapshot()
+
+    try:
+        metrics = compute_metrics(snapshot)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=str(exc),
+        ) from exc
+
+    return asdict(metrics)
 
 
 @router.get("/terrain")

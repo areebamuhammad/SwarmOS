@@ -607,3 +607,68 @@ def test_engine_reassignment_preserves_cumulative_task_energy():
     assert task.energy_spent == pytest.approx(2.0)
     assert engine._agent_energy_spent["drone-1"] == pytest.approx(1.0)
     assert engine._agent_energy_spent["drone-2"] == pytest.approx(1.0)
+
+
+def test_engine_uses_injected_allocator_factory_and_rebinds_on_reset():
+    seen_managers = []
+    calls = []
+
+    class RecordingAllocator:
+        def __init__(self, manager: TaskManager) -> None:
+            self.manager = manager
+
+        def allocate(self, agents):
+            calls.append((self.manager, len(agents)))
+            return []
+
+    def factory(manager: TaskManager) -> RecordingAllocator:
+        seen_managers.append(manager)
+        return RecordingAllocator(manager)
+
+    world = DisasterWorld(width=5, height=5)
+    initial_manager = TaskManager()
+    engine = SimulationEngine(
+        world,
+        task_manager=initial_manager,
+        allocator_factory=factory,
+    )
+
+    assert seen_managers == [initial_manager]
+
+    engine.step()
+    assert calls == [(initial_manager, 0)]
+
+    engine.reset()
+
+    assert len(seen_managers) == 2
+    assert seen_managers[1] is engine.task_manager
+    assert seen_managers[1] is not initial_manager
+
+    engine.step()
+    assert calls[-1] == (engine.task_manager, 0)
+
+
+def test_engine_rejects_non_callable_allocator_factory():
+    with pytest.raises(TypeError):
+        SimulationEngine(DisasterWorld(), allocator_factory="not-callable")
+
+
+def test_engine_default_allocator_remains_centralized():
+    world = DisasterWorld(width=5, height=5)
+    engine = SimulationEngine(world)
+
+    agent = create_agent(world, agent_id="drone-1", role="drone")
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(2, 0),
+        task_id="default-alloc-task",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert task.assigned_agent_id == "drone-1"
+    assert task.assigned_tick == 1

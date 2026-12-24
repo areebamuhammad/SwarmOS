@@ -1,6 +1,8 @@
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import isfinite
+from typing import Protocol
 
 from backend.app.agents.rescue_agent import RescueAgent
 from backend.app.algorithms.movement import move_agent
@@ -14,6 +16,16 @@ from backend.app.simulation.state import (
     TaskSnapshot,
 )
 from backend.app.simulation.world import DisasterWorld
+
+
+class TaskAllocator(Protocol):
+    """Protocol for task allocators compatible with SimulationEngine."""
+
+    def allocate(
+        self,
+        agents: list[RescueAgent],
+    ) -> list[tuple[str, str]]:
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +77,9 @@ class SimulationEngine:
         world: DisasterWorld,
         task_manager: TaskManager | None = None,
         config: SimulationConfig | None = None,
+        allocator_factory: (
+            Callable[[TaskManager], TaskAllocator] | None
+        ) = None,
     ) -> None:
         if not isinstance(world, DisasterWorld):
             raise TypeError("world must be a DisasterWorld instance.")
@@ -76,6 +91,9 @@ class SimulationEngine:
 
         if config is not None and not isinstance(config, SimulationConfig):
             raise TypeError("config must be a SimulationConfig instance.")
+
+        if allocator_factory is not None and not callable(allocator_factory):
+            raise TypeError("allocator_factory must be callable or None.")
 
         self.world = world
         self.task_manager = (
@@ -90,7 +108,12 @@ class SimulationEngine:
         self._task_work_remaining: dict[str, int] = {}
         self._agent_energy_spent: dict[str, float] = {}
 
-        self._allocator = CentralizedAllocator(self.task_manager)
+        self._allocator_factory = allocator_factory
+        self._allocator = (
+            allocator_factory(self.task_manager)
+            if allocator_factory is not None
+            else CentralizedAllocator(self.task_manager)
+        )
 
     def start(self) -> None:
         """Mark the simulation as running."""
@@ -113,7 +136,11 @@ class SimulationEngine:
         self._agent_energy_spent.clear()
 
         self.task_manager = TaskManager()
-        self._allocator = CentralizedAllocator(self.task_manager)
+        self._allocator = (
+            self._allocator_factory(self.task_manager)
+            if self._allocator_factory is not None
+            else CentralizedAllocator(self.task_manager)
+        )
 
         self.current_tick = 0
         self.is_running = False

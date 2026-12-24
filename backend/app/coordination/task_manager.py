@@ -1,6 +1,7 @@
 from backend.app.coordination.task import (
     Task,
     TaskStatus,
+    validate_tick,
 )
 
 
@@ -63,7 +64,12 @@ class TaskManager:
             if task.assigned_agent_id == agent_id
         ]
 
-    def assign_task(self, task_id: str, agent_id: str) -> Task:
+    def assign_task(
+        self,
+        task_id: str,
+        agent_id: str,
+        tick: int | None = None,
+    ) -> Task:
         """Assign a pending task to an agent without double-booking."""
 
         task = self.get_task(task_id)
@@ -75,6 +81,7 @@ class TaskManager:
             raise ValueError("Agent ID must be a non-empty string.")
 
         agent_id = agent_id.strip()
+        tick = validate_tick(tick, "tick")
 
         active_statuses = {
             TaskStatus.ASSIGNED,
@@ -90,16 +97,21 @@ class TaskManager:
                     f"Agent '{agent_id}' already has an active task."
                 )
 
-        task.assign(agent_id)
+        task.assign(agent_id, tick=tick)
         return task
 
-    def release_agent_tasks(self, agent_id: str) -> list[Task]:
+    def release_agent_tasks(
+        self,
+        agent_id: str,
+        tick: int | None = None,
+    ) -> list[Task]:
         """Release unfinished tasks when an agent becomes unavailable."""
 
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("Agent ID must be a non-empty string.")
 
         agent_id = agent_id.strip()
+        tick = validate_tick(tick, "tick")
 
         releasable_statuses = {
             TaskStatus.ASSIGNED,
@@ -113,7 +125,7 @@ class TaskManager:
                 task.assigned_agent_id == agent_id
                 and task.status in releasable_statuses
             ):
-                task.release(agent_id)
+                task.release(agent_id, tick=tick)
                 released_tasks.append(task)
 
         return released_tasks

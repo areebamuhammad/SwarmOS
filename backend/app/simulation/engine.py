@@ -88,6 +88,7 @@ class SimulationEngine:
 
         self._agents: dict[str, RescueAgent] = {}
         self._task_work_remaining: dict[str, int] = {}
+        self._agent_energy_spent: dict[str, float] = {}
 
         self._allocator = CentralizedAllocator(self.task_manager)
 
@@ -109,6 +110,7 @@ class SimulationEngine:
 
         self._agents.clear()
         self._task_work_remaining.clear()
+        self._agent_energy_spent.clear()
 
         self.task_manager = TaskManager()
         self._allocator = CentralizedAllocator(self.task_manager)
@@ -171,6 +173,8 @@ class SimulationEngine:
             )
 
         self.task_manager.register_task(task)
+        if task.created_tick is None:
+            task.created_tick = self.current_tick
 
     def _work_ticks_for_task(self, task: Task) -> int:
         """Return the configured duration for a task type."""
@@ -191,11 +195,32 @@ class SimulationEngine:
         agent.status = "disabled"
 
         released_tasks = self.task_manager.release_agent_tasks(
-            agent.agent_id
+            agent.agent_id,
+            tick=self.current_tick,
         )
 
         for task in released_tasks:
             self._task_work_remaining.pop(task.task_id, None)
+
+    def _consume_battery(
+        self,
+        agent: RescueAgent,
+        task: Task,
+        cost: float,
+    ) -> float:
+        """Deduct battery for an action and record actual energy consumed."""
+
+        before = agent.battery
+        after = max(0.0, before - cost)
+        delta = before - after
+
+        agent.battery = after
+        self._agent_energy_spent[agent.agent_id] = (
+            self._agent_energy_spent.get(agent.agent_id, 0.0) + delta
+        )
+        task.energy_spent += delta
+
+        return delta
 
     def _process_agent(self, agent: RescueAgent) -> None:
         """Advance one agent by at most one simulation action."""
@@ -240,15 +265,16 @@ class SimulationEngine:
                 if not moved:
                     return
 
-                agent.battery = max(
-                    0.0,
-                    agent.battery - self.config.movement_battery_cost,
+                self._consume_battery(
+                    agent,
+                    task,
+                    self.config.movement_battery_cost,
                 )
                 agent.status = "moving"
 
                 return
 
-            task.start()
+            task.start(tick=self.current_tick)
             agent.status = "working"
             self._task_work_remaining[task.task_id] = (
                 self._work_ticks_for_task(task)
@@ -261,9 +287,10 @@ class SimulationEngine:
 
             agent.status = "working"
 
-            agent.battery = max(
-                0.0,
-                agent.battery - self.config.working_battery_cost,
+            self._consume_battery(
+                agent,
+                task,
+                self.config.working_battery_cost,
             )
 
             remaining = self._task_work_remaining.get(
@@ -275,7 +302,7 @@ class SimulationEngine:
             self._task_work_remaining[task.task_id] = remaining
 
             if remaining == 0:
-                task.complete()
+                task.complete(tick=self.current_tick)
                 agent.status = "idle"
                 self._task_work_remaining.pop(task.task_id, None)
 
@@ -284,7 +311,13 @@ class SimulationEngine:
 
         self.current_tick += 1
 
-        self._allocator.allocate(self.list_agents())
+        for task_id, _ in self._allocator.allocate(self.list_agents()):
+            assigned_task = self.task_manager.get_task(task_id)
+            if (
+                assigned_task is not None
+                and assigned_task.assigned_tick is None
+            ):
+                assigned_task.assigned_tick = self.current_tick
 
         for agent in sorted(
             self._agents.values(),
@@ -307,6 +340,10 @@ class SimulationEngine:
                     if agent.cell is not None
                     else None
                 ),
+                energy_spent=self._agent_energy_spent.get(
+                    agent.agent_id,
+                    0.0,
+                ),
             )
             for agent in sorted(
                 self._agents.values(),
@@ -322,6 +359,14 @@ class SimulationEngine:
                 status=task.status.value,
                 location=task.location,
                 assigned_agent_id=task.assigned_agent_id,
+                created_tick=task.created_tick,
+                deadline_tick=task.deadline_tick,
+                assigned_tick=task.assigned_tick,
+                started_tick=task.started_tick,
+                completed_tick=task.completed_tick,
+                failed_tick=task.failed_tick,
+                cancelled_tick=task.cancelled_tick,
+                energy_spent=task.energy_spent,
             )
             for task in sorted(
                 self.task_manager.list_tasks(),

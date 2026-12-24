@@ -237,3 +237,56 @@ def test_snapshot_tick_updates_after_simulation_step():
     snapshot = engine.get_snapshot()
 
     assert snapshot.tick == 1
+
+
+def test_snapshot_metadata_defaults_for_positional_construction():
+    agent_snapshot = AgentSnapshot("a1", "drone", "idle", 100.0, 100.0, (0, 0))
+    task_snapshot = TaskSnapshot("t1", "search", 2, "pending", (1, 1), None)
+
+    assert agent_snapshot.energy_spent == 0.0
+    assert task_snapshot.created_tick is None
+    assert task_snapshot.deadline_tick is None
+    assert task_snapshot.assigned_tick is None
+    assert task_snapshot.started_tick is None
+    assert task_snapshot.completed_tick is None
+    assert task_snapshot.failed_tick is None
+    assert task_snapshot.cancelled_tick is None
+    assert task_snapshot.energy_spent == 0.0
+
+
+def test_snapshot_populates_lifecycle_and_energy_after_steps():
+    engine, world = create_engine()
+    agent = create_agent(world, "drone-1", (0, 0))
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(1, 0),
+        task_id="snap-meta",
+        deadline_tick=10,
+    )
+    engine.register_task(task)
+
+    engine.step()  # tick 1: assign + move (1.0)
+    mid_snapshot = engine.get_snapshot()
+
+    assert mid_snapshot.agents[0].energy_spent == pytest.approx(1.0)
+    assert mid_snapshot.tasks[0].created_tick == 0
+    assert mid_snapshot.tasks[0].deadline_tick == 10
+    assert mid_snapshot.tasks[0].assigned_tick == 1
+    assert mid_snapshot.tasks[0].started_tick is None
+    assert mid_snapshot.tasks[0].energy_spent == pytest.approx(1.0)
+
+    engine.step()  # tick 2: start + work (0.5)
+    later_snapshot = engine.get_snapshot()
+
+    assert mid_snapshot.tasks[0].started_tick is None
+    assert mid_snapshot.tasks[0].energy_spent == pytest.approx(1.0)
+    assert later_snapshot.tasks[0].started_tick == 2
+    assert later_snapshot.tasks[0].energy_spent == pytest.approx(1.5)
+    assert later_snapshot.agents[0].energy_spent == pytest.approx(1.5)
+
+    with pytest.raises(FrozenInstanceError):
+        later_snapshot.agents[0].energy_spent = 99.0
+    with pytest.raises(FrozenInstanceError):
+        later_snapshot.tasks[0].energy_spent = 99.0

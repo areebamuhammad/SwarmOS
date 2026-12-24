@@ -217,3 +217,96 @@ def test_completed_task_is_not_released(manager, task):
 
     assert released == []
     assert task.status == TaskStatus.COMPLETED
+
+
+def test_assign_task_forwards_tick(manager, task):
+    manager.register_task(task)
+    manager.assign_task(task.task_id, "RR-001", tick=5)
+
+    assert task.status == TaskStatus.ASSIGNED
+    assert task.assigned_agent_id == "RR-001"
+    assert task.assigned_tick == 5
+
+
+def test_assign_task_without_tick_leaves_assigned_tick_none(manager, task):
+    manager.register_task(task)
+    manager.assign_task(task.task_id, "RR-001")
+
+    assert task.status == TaskStatus.ASSIGNED
+    assert task.assigned_tick is None
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 1.5])
+def test_assign_task_rejects_invalid_tick_without_mutation(
+    manager,
+    task,
+    invalid_tick,
+):
+    manager.register_task(task)
+
+    with pytest.raises(ValueError):
+        manager.assign_task(task.task_id, "RR-001", tick=invalid_tick)
+
+    assert task.status == TaskStatus.PENDING
+    assert task.assigned_agent_id is None
+    assert task.assigned_tick is None
+
+
+def test_release_agent_tasks_forwards_tick_and_preserves_metadata(manager):
+    task = Task(
+        TaskType.RESCUE,
+        (2, 2),
+        task_id="TASK-META",
+        created_tick=1,
+        deadline_tick=20,
+    )
+    manager.register_task(task)
+    manager.assign_task(task.task_id, "RR-001", tick=3)
+    task.start(tick=5)
+    task.energy_spent = 4.0
+
+    released = manager.release_agent_tasks("RR-001", tick=7)
+
+    assert released == [task]
+    assert task.status == TaskStatus.PENDING
+    assert task.assigned_agent_id is None
+    assert task.assigned_tick is None
+    assert task.started_tick is None
+    assert task.created_tick == 1
+    assert task.deadline_tick == 20
+    assert task.energy_spent == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 1.5])
+def test_release_agent_tasks_rejects_invalid_tick_with_no_releasable_tasks(
+    manager,
+    invalid_tick,
+):
+    with pytest.raises(ValueError):
+        manager.release_agent_tasks("UNKNOWN", tick=invalid_tick)
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 1.5])
+def test_release_agent_tasks_rejects_invalid_tick_with_multiple_tasks(
+    manager,
+    invalid_tick,
+):
+    first = Task(TaskType.SEARCH, (1, 1), task_id="T1")
+    second = Task(TaskType.RESCUE, (2, 2), task_id="T2")
+    manager.register_task(first)
+    manager.register_task(second)
+
+    # Set up two active tasks assigned to the same agent directly to test
+    # atomic upfront validation before iterating over tasks.
+    first.assign("RR-001", tick=1)
+    second.assign("RR-001", tick=2)
+
+    with pytest.raises(ValueError):
+        manager.release_agent_tasks("RR-001", tick=invalid_tick)
+
+    assert first.status == TaskStatus.ASSIGNED
+    assert first.assigned_agent_id == "RR-001"
+    assert first.assigned_tick == 1
+    assert second.status == TaskStatus.ASSIGNED
+    assert second.assigned_agent_id == "RR-001"
+    assert second.assigned_tick == 2

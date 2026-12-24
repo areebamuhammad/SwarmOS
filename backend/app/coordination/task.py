@@ -30,6 +30,18 @@ class TaskStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+def validate_tick(tick: int | None, name: str) -> int | None:
+    """Validate an optional simulation tick as a non-negative integer."""
+
+    if tick is None:
+        return None
+
+    if isinstance(tick, bool) or not isinstance(tick, int) or tick < 0:
+        raise ValueError(f"{name} must be a non-negative integer.")
+
+    return tick
+
+
 class Task:
     """A validated task in the SwarmOS disaster-response simulation."""
 
@@ -39,6 +51,8 @@ class Task:
         location: tuple[int, int],
         priority: TaskPriority = TaskPriority.MEDIUM,
         task_id: str | None = None,
+        created_tick: int | None = None,
+        deadline_tick: int | None = None,
     ) -> None:
 
         if not isinstance(task_type, TaskType):
@@ -66,14 +80,38 @@ class Task:
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("Task ID must be a non-empty string.")
 
+        created_tick = validate_tick(created_tick, "created_tick")
+        deadline_tick = validate_tick(deadline_tick, "deadline_tick")
+
+        if (
+            created_tick is not None
+            and deadline_tick is not None
+            and deadline_tick < created_tick
+        ):
+            raise ValueError(
+                "deadline_tick must be greater than or equal to created_tick."
+            )
+
         self.task_id = task_id.strip()
         self.task_type = task_type
         self.location = location
         self.priority = priority
         self.status = TaskStatus.PENDING
         self.assigned_agent_id: str | None = None
+        self.created_tick: int | None = created_tick
+        self.deadline_tick: int | None = deadline_tick
+        self.assigned_tick: int | None = None
+        self.started_tick: int | None = None
+        self.completed_tick: int | None = None
+        self.failed_tick: int | None = None
+        self.cancelled_tick: int | None = None
+        self.energy_spent: float = 0.0
 
-    def assign(self, agent_id: str) -> None:
+    def assign(
+        self,
+        agent_id: str,
+        tick: int | None = None,
+    ) -> None:
         """Assign a pending task to an agent."""
 
         if self.status != TaskStatus.PENDING:
@@ -82,26 +120,38 @@ class Task:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("Agent ID must be a non-empty string.")
 
+        tick = validate_tick(tick, "tick")
+
         self.assigned_agent_id = agent_id.strip()
         self.status = TaskStatus.ASSIGNED
+        if tick is not None:
+            self.assigned_tick = tick
 
-    def start(self) -> None:
+    def start(self, tick: int | None = None) -> None:
         """Mark an assigned task as in progress."""
 
         if self.status != TaskStatus.ASSIGNED:
             raise ValueError("Only assigned tasks can be started.")
 
-        self.status = TaskStatus.IN_PROGRESS
+        tick = validate_tick(tick, "tick")
 
-    def complete(self) -> None:
+        self.status = TaskStatus.IN_PROGRESS
+        if tick is not None:
+            self.started_tick = tick
+
+    def complete(self, tick: int | None = None) -> None:
         """Mark an active task as completed."""
 
         if self.status != TaskStatus.IN_PROGRESS:
             raise ValueError("Only in-progress tasks can be completed.")
 
-        self.status = TaskStatus.COMPLETED
+        tick = validate_tick(tick, "tick")
 
-    def fail(self) -> None:
+        self.status = TaskStatus.COMPLETED
+        if tick is not None:
+            self.completed_tick = tick
+
+    def fail(self, tick: int | None = None) -> None:
         """Mark an unfinished task as failed."""
 
         if self.status not in (
@@ -111,9 +161,13 @@ class Task:
         ):
             raise ValueError("This task cannot be failed.")
 
-        self.status = TaskStatus.FAILED
+        tick = validate_tick(tick, "tick")
 
-    def cancel(self) -> None:
+        self.status = TaskStatus.FAILED
+        if tick is not None:
+            self.failed_tick = tick
+
+    def cancel(self, tick: int | None = None) -> None:
         """Cancel an unfinished task."""
 
         if self.status not in (
@@ -123,9 +177,17 @@ class Task:
         ):
             raise ValueError("This task cannot be cancelled.")
 
-        self.status = TaskStatus.CANCELLED
+        tick = validate_tick(tick, "tick")
 
-    def release(self, agent_id: str) -> None:
+        self.status = TaskStatus.CANCELLED
+        if tick is not None:
+            self.cancelled_tick = tick
+
+    def release(
+        self,
+        agent_id: str,
+        tick: int | None = None,
+    ) -> None:
         """Return an agent's unfinished task to the pending queue."""
 
         if not isinstance(agent_id, str) or not agent_id.strip():
@@ -142,5 +204,9 @@ class Task:
         ):
             raise ValueError("Only active assignments can be released.")
 
+        validate_tick(tick, "tick")
+
         self.assigned_agent_id = None
+        self.assigned_tick = None
+        self.started_tick = None
         self.status = TaskStatus.PENDING

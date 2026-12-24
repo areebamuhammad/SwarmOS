@@ -173,3 +173,136 @@ def test_failed_task_cannot_be_completed(task):
 
     with pytest.raises(ValueError):
         task.complete()
+
+
+def test_task_metadata_defaults(task):
+    assert task.created_tick is None
+    assert task.deadline_tick is None
+    assert task.assigned_tick is None
+    assert task.started_tick is None
+    assert task.completed_tick is None
+    assert task.failed_tick is None
+    assert task.cancelled_tick is None
+    assert task.energy_spent == 0.0
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, False, 1.5, "1"])
+def test_invalid_created_and_deadline_tick_rejected(invalid_tick):
+    with pytest.raises(ValueError):
+        Task(TaskType.SEARCH, (1, 1), created_tick=invalid_tick)
+
+    with pytest.raises(ValueError):
+        Task(TaskType.SEARCH, (1, 1), deadline_tick=invalid_tick)
+
+
+def test_deadline_before_created_tick_rejected():
+    with pytest.raises(ValueError):
+        Task(TaskType.SEARCH, (1, 1), created_tick=10, deadline_tick=9)
+
+
+def test_lifecycle_timestamps_recorded():
+    task = Task(
+        TaskType.RESCUE,
+        (2, 3),
+        created_tick=0,
+        deadline_tick=20,
+    )
+    task.assign("RR-001", tick=2)
+    task.start(tick=5)
+    task.complete(tick=10)
+
+    assert task.created_tick == 0
+    assert task.deadline_tick == 20
+    assert task.assigned_tick == 2
+    assert task.started_tick == 5
+    assert task.completed_tick == 10
+
+
+def test_fail_and_cancel_record_timestamps():
+    failed = Task(TaskType.SEARCH, (0, 0), created_tick=1)
+    failed.fail(tick=4)
+    assert failed.failed_tick == 4
+
+    cancelled = Task(TaskType.SEARCH, (0, 0), created_tick=1)
+    cancelled.cancel(tick=6)
+    assert cancelled.cancelled_tick == 6
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 2.5])
+def test_transition_rejects_invalid_tick(task, invalid_tick):
+    with pytest.raises(ValueError):
+        task.assign("RR-001", tick=invalid_tick)
+    assert task.status == TaskStatus.PENDING
+
+
+def test_release_clears_assignment_ticks_and_preserves_metadata():
+    task = Task(
+        TaskType.RESCUE,
+        (1, 2),
+        created_tick=1,
+        deadline_tick=15,
+    )
+    task.assign("RR-001", tick=3)
+    task.start(tick=5)
+    task.energy_spent = 3.5
+
+    task.release("RR-001", tick=7)
+
+    assert task.status == TaskStatus.PENDING
+    assert task.assigned_agent_id is None
+    assert task.assigned_tick is None
+    assert task.started_tick is None
+    assert task.created_tick == 1
+    assert task.deadline_tick == 15
+    assert task.energy_spent == 3.5
+
+
+def test_reassignment_preserves_cumulative_energy_spent():
+    task = Task(TaskType.SEARCH, (1, 1), created_tick=0)
+    task.assign("DR-001", tick=1)
+    task.energy_spent += 2.0
+    task.release("DR-001", tick=3)
+
+    task.assign("DR-002", tick=4)
+    task.energy_spent += 1.5
+
+    assert task.assigned_agent_id == "DR-002"
+    assert task.assigned_tick == 4
+    assert task.energy_spent == pytest.approx(3.5)
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 2.5])
+def test_release_rejects_invalid_tick_without_mutation(task, invalid_tick):
+    task.assign("RR-001", tick=2)
+    task.start(tick=4)
+
+    with pytest.raises(ValueError):
+        task.release("RR-001", tick=invalid_tick)
+
+    assert task.status == TaskStatus.IN_PROGRESS
+    assert task.assigned_agent_id == "RR-001"
+    assert task.assigned_tick == 2
+    assert task.started_tick == 4
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 2.5])
+def test_start_rejects_invalid_tick_without_mutation(task, invalid_tick):
+    task.assign("RR-001", tick=2)
+
+    with pytest.raises(ValueError):
+        task.start(tick=invalid_tick)
+
+    assert task.status == TaskStatus.ASSIGNED
+    assert task.started_tick is None
+
+
+@pytest.mark.parametrize("invalid_tick", [-1, True, 2.5])
+def test_complete_rejects_invalid_tick_without_mutation(task, invalid_tick):
+    task.assign("RR-001", tick=2)
+    task.start(tick=4)
+
+    with pytest.raises(ValueError):
+        task.complete(tick=invalid_tick)
+
+    assert task.status == TaskStatus.IN_PROGRESS
+    assert task.completed_tick is None

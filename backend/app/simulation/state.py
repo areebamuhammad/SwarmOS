@@ -12,6 +12,7 @@ class AgentSnapshot:
     battery: float
     health: float
     position: tuple[int, int] | None
+    energy_spent: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +25,14 @@ class TaskSnapshot:
     status: str
     location: tuple[int, int]
     assigned_agent_id: str | None
+    created_tick: int | None = None
+    deadline_tick: int | None = None
+    assigned_tick: int | None = None
+    started_tick: int | None = None
+    completed_tick: int | None = None
+    failed_tick: int | None = None
+    cancelled_tick: int | None = None
+    energy_spent: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

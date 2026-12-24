@@ -485,3 +485,125 @@ def test_engine_reset_clears_simulation_state_and_preserves_terrain():
     assert world.width == 5
     assert world.height == 5
     assert len(world.agents) == 0
+    assert engine._agent_energy_spent == {}
+
+
+def test_engine_records_task_lifecycle_timestamps_and_energy():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(
+        movement_battery_cost=1.0,
+        working_battery_cost=0.5,
+        search_work_ticks=2,
+    )
+    engine = SimulationEngine(world, config=config)
+
+    agent = create_agent(world, agent_id="drone-1", role="drone")
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(1, 0),
+        task_id="meta-task-1",
+    )
+    engine.register_task(task)
+    assert task.created_tick == 0
+
+    engine.step()  # tick 1: assign + move
+    assert task.assigned_tick == 1
+    assert task.started_tick is None
+    assert task.energy_spent == pytest.approx(1.0)
+    assert engine._agent_energy_spent["drone-1"] == pytest.approx(1.0)
+
+    engine.step()  # tick 2: start + work tick 1
+    assert task.started_tick == 2
+    assert task.completed_tick is None
+    assert task.energy_spent == pytest.approx(1.5)
+
+    engine.step()  # tick 3: work tick 2 + complete
+    assert task.completed_tick == 3
+    assert task.energy_spent == pytest.approx(2.0)
+    assert engine._agent_energy_spent["drone-1"] == pytest.approx(2.0)
+
+
+def test_engine_preserves_explicit_created_tick():
+    engine = SimulationEngine(DisasterWorld(width=5, height=5))
+    engine.current_tick = 5
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(1, 1),
+        task_id="explicit-created",
+        created_tick=2,
+    )
+    engine.register_task(task)
+    assert task.created_tick == 2
+
+
+def test_engine_insufficient_battery_does_not_record_energy():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(movement_battery_cost=1.0)
+    engine = SimulationEngine(world, config=config)
+
+    agent = create_agent(world, agent_id="drone-1", role="drone")
+    agent.battery = 0.5
+    agent.place_at(world.grid[(0, 0)])
+    engine.register_agent(agent)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(2, 0),
+        task_id="no-energy-test",
+    )
+    engine.register_task(task)
+
+    engine.step()
+
+    assert agent.status == "disabled"
+    assert task.assigned_tick is None
+    assert task.started_tick is None
+    assert task.energy_spent == 0.0
+    assert engine._agent_energy_spent.get("drone-1", 0.0) == 0.0
+
+
+def test_engine_reassignment_preserves_cumulative_task_energy():
+    world = DisasterWorld(width=5, height=5)
+    config = SimulationConfig(
+        movement_battery_cost=1.0,
+        working_battery_cost=1.0,
+        search_work_ticks=2,
+    )
+    engine = SimulationEngine(world, config=config)
+
+    first = create_agent(world, agent_id="drone-1", role="drone")
+    first.battery = 1.5
+    first.place_at(world.grid[(0, 0)])
+    engine.register_agent(first)
+
+    second = create_agent(world, agent_id="drone-2", role="drone")
+    second.battery = 10.0
+    second.place_at(world.grid[(4, 1)])
+    engine.register_agent(second)
+
+    task = Task(
+        task_type=TaskType.SEARCH,
+        location=(2, 0),
+        task_id="reassign-energy",
+    )
+    engine.register_task(task)
+
+    engine.step()  # tick 1: drone-1 moves to (1,0), spends 1.0 (0.5 left)
+    assert task.assigned_agent_id == "drone-1"
+    assert task.energy_spent == pytest.approx(1.0)
+
+    engine.step()  # tick 2: drone-1 fails movement cost and releases task
+    assert first.status == "disabled"
+    assert task.status == TaskStatus.PENDING
+    assert task.assigned_tick is None
+    assert task.energy_spent == pytest.approx(1.0)
+
+    engine.step()  # tick 3: drone-2 picks up task and moves toward (2,0)
+    assert task.assigned_agent_id == "drone-2"
+    assert task.assigned_tick == 3
+    assert task.energy_spent == pytest.approx(2.0)
+    assert engine._agent_energy_spent["drone-1"] == pytest.approx(1.0)
+    assert engine._agent_energy_spent["drone-2"] == pytest.approx(1.0)

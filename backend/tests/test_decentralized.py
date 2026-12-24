@@ -352,3 +352,12 @@ def test_allocator_does_not_mix_worlds(
     assert len(assignments) == 1
     assert assignments[0][1] == "DR-015"
     assert drone2.status == "idle"
+
+
+def test_legacy_string_key_role_requirements():
+    from backend.app.coordination import decentralized, message_driven
+
+    for module in (decentralized, message_driven):
+        assert module.TASK_ROLE_REQUIREMENTS["search"] == "drone"
+        assert module.TASK_ROLE_REQUIREMENTS["rescue"] == "rescue_robot"
+        assert module.TASK_ROLE_REQUIREMENTS["supply_delivery"] == "supply_unit"

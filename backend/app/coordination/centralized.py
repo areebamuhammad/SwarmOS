@@ -1,15 +1,13 @@
 from backend.app.agents.rescue_agent import RescueAgent
 from backend.app.algorithms.pathfinding import find_path
-from backend.app.coordination.task import TaskStatus, TaskType
+from backend.app.coordination.scoring import (
+    TASK_ROLE_REQUIREMENTS,
+    agent_task_sort_key,
+    is_role_compatible,
+    task_priority_sort_key,
+)
+from backend.app.coordination.task import TaskStatus
 from backend.app.coordination.task_manager import TaskManager
-
-
-# Initial role-to-task compatibility rules.
-TASK_ROLE_REQUIREMENTS = {
-    TaskType.SEARCH: "drone",
-    TaskType.RESCUE: "rescue_robot",
-    TaskType.SUPPLY_DELIVERY: "supply_unit",
-}
 
 
 class CentralizedAllocator:
@@ -55,10 +53,7 @@ class CentralizedAllocator:
             self.task_manager.list_tasks(
                 status=TaskStatus.PENDING
             ),
-            key=lambda task: (
-                -int(task.priority),
-                task.task_id,
-            ),
+            key=task_priority_sort_key,
         )
 
         # An allocator must not mix separate simulation worlds.
@@ -81,8 +76,6 @@ class CentralizedAllocator:
 
         for task in pending_tasks:
 
-            required_role = TASK_ROLE_REQUIREMENTS[task.task_type]
-
             candidates = []
 
             for agent in valid_agents:
@@ -92,7 +85,7 @@ class CentralizedAllocator:
                     continue
 
                 # Check task-agent compatibility.
-                if agent.role != required_role:
+                if not is_role_compatible(agent, task):
                     continue
 
                 # Agent must have a valid grid position.
@@ -118,9 +111,11 @@ class CentralizedAllocator:
                 # Shortest path, then higher battery, then agent ID.
                 candidates.append(
                     (
-                        len(path),
-                        -agent.battery,
-                        agent.agent_id,
+                        *agent_task_sort_key(
+                            len(path),
+                            agent.battery,
+                            agent.agent_id,
+                        ),
                         agent,
                     )
                 )

@@ -3,14 +3,19 @@ from collections import defaultdict
 
 from backend.app.agents.rescue_agent import RescueAgent
 from backend.app.algorithms.pathfinding import find_path
+from backend.app.coordination.scoring import (
+    TASK_ROLE_REQUIREMENTS as _CANONICAL_TASK_ROLE_REQUIREMENTS,
+    agent_task_sort_key,
+    is_role_compatible,
+)
 from backend.app.coordination.task import TaskStatus
 from backend.app.coordination.task_manager import TaskManager
 
 
+# Backward-compatible string-key view derived from scoring.TASK_ROLE_REQUIREMENTS.
 TASK_ROLE_REQUIREMENTS = {
-    "search": "drone",
-    "rescue": "rescue_robot",
-    "supply_delivery": "supply_unit",
+    task_type.value: role
+    for task_type, role in _CANONICAL_TASK_ROLE_REQUIREMENTS.items()
 }
 
 
@@ -92,11 +97,7 @@ class DecentralizedAllocator:
 
             for task in pending_tasks:
 
-                required_role = TASK_ROLE_REQUIREMENTS.get(
-                    task.task_type.value
-                )
-
-                if agent.role != required_role:
+                if not is_role_compatible(agent, task):
                     continue
 
                 try:
@@ -163,9 +164,11 @@ class DecentralizedAllocator:
 
                 proposals[task.task_id].append(
                     (
-                        path_length,
-                        -data["agent"].battery,
-                        agent_id,
+                        *agent_task_sort_key(
+                            path_length,
+                            data["agent"].battery,
+                            agent_id,
+                        ),
                         data["agent"],
                         task,
                     )

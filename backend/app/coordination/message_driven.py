@@ -8,14 +8,20 @@ from backend.app.communication.message import (
     MessageType,
 )
 from backend.app.communication.message_bus import MessageBus
+from backend.app.coordination.scoring import (
+    TASK_ROLE_REQUIREMENTS as _CANONICAL_TASK_ROLE_REQUIREMENTS,
+    agent_task_sort_key,
+    is_role_compatible,
+    task_priority_sort_key,
+)
 from backend.app.coordination.task import TaskStatus
 from backend.app.coordination.task_manager import TaskManager
 
 
+# Backward-compatible string-key view derived from scoring.TASK_ROLE_REQUIREMENTS.
 TASK_ROLE_REQUIREMENTS = {
-    "search": "drone",
-    "rescue": "rescue_robot",
-    "supply_delivery": "supply_unit",
+    task_type.value: role
+    for task_type, role in _CANONICAL_TASK_ROLE_REQUIREMENTS.items()
 }
 
 
@@ -171,11 +177,7 @@ class MessageDrivenAllocator:
                 continue
 
             for task in pending_tasks:
-                required_role = TASK_ROLE_REQUIREMENTS.get(
-                    task.task_type.value
-                )
-
-                if agent.role != required_role:
+                if not is_role_compatible(agent, task):
                     continue
 
                 try:
@@ -258,11 +260,7 @@ class MessageDrivenAllocator:
         if task.status != TaskStatus.PENDING:
             return False, "Task is no longer pending."
 
-        required_role = TASK_ROLE_REQUIREMENTS.get(
-            task.task_type.value
-        )
-
-        if candidate.role != required_role:
+        if not is_role_compatible(candidate, task):
             return False, "Candidate role is incompatible."
 
         if (
@@ -464,12 +462,7 @@ class MessageDrivenAllocator:
             status=TaskStatus.PENDING
         )
 
-        pending_tasks.sort(
-            key=lambda task: (
-                -int(task.priority),
-                task.task_id,
-            )
-        )
+        pending_tasks.sort(key=task_priority_sort_key)
 
         assigned_agents: set[str] = set()
         assignments: list[tuple[str, str]] = []
@@ -481,9 +474,9 @@ class MessageDrivenAllocator:
             )
 
             competing_proposals.sort(
-                key=lambda proposal: (
+                key=lambda proposal: agent_task_sort_key(
                     proposal.payload["path_length"],
-                    -proposal.payload["battery"],
+                    proposal.payload["battery"],
                     proposal.sender_id,
                 )
             )

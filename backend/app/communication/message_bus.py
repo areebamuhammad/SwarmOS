@@ -46,6 +46,7 @@ class MessageBus:
         self._logged_ids: set[str] = set()
         self._delivery_log: list[CommunicationMessage] = []
         self._sequence = 0
+        self._delivered_count = 0
         self._packet_loss_count = 0
 
     @property
@@ -57,6 +58,11 @@ class MessageBus:
     def pending_deliveries(self) -> int:
         """Number of individual receiver deliveries still scheduled."""
         return len(self._pending)
+
+    @property
+    def delivered_count(self) -> int:
+        """Cumulative number of successful individual receiver deliveries."""
+        return self._delivered_count
 
     @property
     def packet_loss_count(self) -> int:
@@ -171,6 +177,7 @@ class MessageBus:
 
             self._queues[delivery.receiver_id].append(delivery.message)
             delivered_count += 1
+            self._delivered_count += 1
 
             message_id = delivery.message.message_id
 

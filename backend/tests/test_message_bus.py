@@ -409,3 +409,25 @@ def test_same_seed_produces_same_delivery_results():
         return results, bus.packet_loss_count
 
     assert run_experiment() == run_experiment()
+
+
+def test_delivered_count_tracks_each_receiver_while_delivery_log_is_unique(
+    setup_bus,
+):
+    _, bus = setup_bus
+    broadcast = create_broadcast()
+
+    assert bus.delivered_count == 0
+    bus.broadcast(broadcast)
+    assert bus.delivered_count == 0
+
+    assert bus.advance_tick() == 2
+    assert bus.delivered_count == 2
+    assert len(bus.delivery_log) == 1
+    assert bus.delivery_log[0] is broadcast
+
+    direct = create_message()
+    bus.send(direct)
+    assert bus.advance_tick() == 1
+    assert bus.delivered_count == 3
+    assert len(bus.delivery_log) == 2

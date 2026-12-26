@@ -181,3 +181,42 @@ def test_request_body_limit_and_content_length_edge_cases() -> None:
             headers={"Content-Type": "application/json"},
         )
         assert chunked.status_code == 413
+
+
+def test_security_headers_present_without_duplicates() -> None:
+    with TestClient(create_app()) as client:
+        for path in ("/health", "/simulation/state"):
+            resp = client.get(path)
+            assert resp.status_code == 200
+            assert resp.headers.get_list("x-content-type-options") == ["nosniff"]
+            assert resp.headers.get_list("x-frame-options") == ["DENY"]
+            assert resp.headers.get_list("referrer-policy") == ["no-referrer"]
+
+
+def test_api_docs_enabled_in_development_mode(monkeypatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    with TestClient(create_app()) as client:
+        assert client.get("/docs").status_code == 200
+        assert client.get("/redoc").status_code == 200
+        assert client.get("/openapi.json").status_code == 200
+
+
+def test_api_docs_disabled_in_production_mode(monkeypatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    with TestClient(create_app()) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+
+
+def test_metrics_endpoint_returns_generic_500_without_leaking_exception(monkeypatch) -> None:
+    def _boom(_snapshot):
+        raise ValueError("secret internal failure detail")
+
+    monkeypatch.setattr("backend.app.api.simulation.compute_metrics", _boom)
+    with TestClient(create_app()) as client:
+        resp = client.get("/simulation/metrics")
+        assert resp.status_code == 500
+        detail = resp.json()["detail"]
+        assert detail == "Failed to compute simulation metrics."
+        assert "secret internal failure detail" not in detail

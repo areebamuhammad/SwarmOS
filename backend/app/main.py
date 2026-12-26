@@ -4,7 +4,10 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.app.api.middleware import PublicApiSafeguardsMiddleware
+from backend.app.api.middleware import (
+    PublicApiSafeguardsMiddleware,
+    SecurityHeadersMiddleware,
+)
 from backend.app.api.simulation import router as simulation_router
 from backend.app.simulation.engine import SimulationEngine
 from backend.app.simulation.terrain_layout import initialize_disaster_terrain
@@ -23,13 +26,24 @@ def _get_cors_origins() -> list[str]:
     return origins or ["http://localhost:5173"]
 
 
+def _is_production() -> bool:
+    """Return True when the app is configured to run in production."""
+
+    return os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+
+
 def create_app() -> FastAPI:
     """Create a FastAPI application with an isolated simulation engine."""
+
+    is_production = _is_production()
 
     application = FastAPI(
         title="SwarmOS API",
         description="Backend API for the SwarmOS disaster-response simulation.",
         version="0.1.0",
+        docs_url=None if is_production else "/docs",
+        redoc_url=None if is_production else "/redoc",
+        openapi_url=None if is_production else "/openapi.json",
     )
 
     application.add_middleware(
@@ -42,6 +56,10 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
+    )
+
+    application.add_middleware(
+        SecurityHeadersMiddleware,
     )
 
     world = DisasterWorld()

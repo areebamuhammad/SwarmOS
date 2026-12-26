@@ -69,7 +69,7 @@ async def get_simulation_metrics(request: Request) -> dict:
     except ValueError as exc:
         raise HTTPException(
             status_code=500,
-            detail=str(exc),
+            detail="Failed to compute simulation metrics.",
         ) from exc
 
     return asdict(metrics)

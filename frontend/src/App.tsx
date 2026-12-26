@@ -1268,7 +1268,7 @@ function App() {
       } finally {
         inFlight.current = false
       }
-    }, 800)
+    }, 2500)
 
     return () => window.clearInterval(interval)
   }, [snapshot?.is_running, refreshMetrics])

@@ -1,11 +1,26 @@
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.app.api.middleware import PublicApiSafeguardsMiddleware
 from backend.app.api.simulation import router as simulation_router
 from backend.app.simulation.engine import SimulationEngine
 from backend.app.simulation.terrain_layout import initialize_disaster_terrain
 from backend.app.simulation.world import DisasterWorld
+
+
+def _get_cors_origins() -> list[str]:
+    """Parse comma-separated CORS origins from the environment."""
+
+    raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173")
+    origins = [
+        origin.strip().rstrip("/")
+        for origin in raw_origins.split(",")
+        if origin.strip() and origin.strip() != "*"
+    ]
+    return origins or ["http://localhost:5173"]
 
 
 def create_app() -> FastAPI:
@@ -18,8 +33,12 @@ def create_app() -> FastAPI:
     )
 
     application.add_middleware(
+        PublicApiSafeguardsMiddleware,
+    )
+
+    application.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173"],
+        allow_origins=_get_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],

@@ -447,3 +447,130 @@ def test_simulation_metrics_after_task_completion(
     assert data["energy_per_completed_task"] is not None
     assert data["energy_per_completed_task"] >= 0.0
     assert data["agent_fairness_jain"] == pytest.approx(1.0)
+
+
+def test_create_agent_cleans_up_on_registration_failure(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = client.app.state.simulation_engine
+    original_register = engine.register_agent
+
+    def fail_register(agent) -> None:
+        raise ValueError("forced registration failure")
+
+    monkeypatch.setattr(engine, "register_agent", fail_register)
+
+    payload = {"agent_id": "ORPHAN-REG", "role": "drone", "x": 1, "y": 1}
+    failed = client.post("/simulation/agents", json=payload)
+
+    assert failed.status_code == 422
+    assert len(engine.world.agents) == 0
+    assert len(engine.world.grid[1, 1].agents) == 0
+
+    monkeypatch.setattr(engine, "register_agent", original_register)
+    retry = client.post("/simulation/agents", json=payload)
+
+    assert retry.status_code == 201
+    assert retry.json()["agent_id"] == "ORPHAN-REG"
+    assert len(engine.world.agents) == 1
+    assert len(engine.world.grid[1, 1].agents) == 1
+
+
+def test_create_agent_cleans_up_on_placement_failure(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.app.agents.rescue_agent import RescueAgent
+
+    engine = client.app.state.simulation_engine
+    original_place_at = RescueAgent.place_at
+
+    def fail_place_at(self, cell) -> None:
+        raise TypeError("forced placement failure")
+
+    monkeypatch.setattr(RescueAgent, "place_at", fail_place_at)
+
+    payload = {"agent_id": "ORPHAN-PLACE", "role": "drone", "x": 2, "y": 2}
+    failed = client.post("/simulation/agents", json=payload)
+
+    assert failed.status_code == 422
+    assert len(engine.world.agents) == 0
+    assert len(engine.world.grid[2, 2].agents) == 0
+
+    monkeypatch.setattr(RescueAgent, "place_at", original_place_at)
+    retry = client.post("/simulation/agents", json=payload)
+
+    assert retry.status_code == 201
+    assert retry.json()["agent_id"] == "ORPHAN-PLACE"
+    assert len(engine.world.agents) == 1
+    assert len(engine.world.grid[2, 2].agents) == 1
+
+
+def test_create_agent_rejects_oversized_id(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/agents",
+        json={
+            "agent_id": "A" * 101,
+            "role": "drone",
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_task_rejects_oversized_id(client: TestClient) -> None:
+    response = client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "T" * 101,
+            "task_type": "search",
+            "x": 1,
+            "y": 1,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_task_enforces_max_tasks_limit(client: TestClient) -> None:
+    from backend.app.api.simulation import MAX_TASKS
+    from backend.app.coordination.task import Task, TaskType
+
+    engine = client.app.state.simulation_engine
+    for index in range(MAX_TASKS - 1):
+        engine.register_task(
+            Task(
+                task_type=TaskType.SEARCH,
+                location=(0, 0),
+                task_id=f"SEED-{index}",
+            )
+        )
+
+    # Normal creation still works below the limit.
+    last_allowed = client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "LAST-ALLOWED",
+            "task_type": "search",
+            "x": 1,
+            "y": 1,
+        },
+    )
+    assert last_allowed.status_code == 201
+    assert len(engine.task_manager.list_tasks()) == MAX_TASKS
+
+    # Rejects when MAX_TASKS already exist and leaves count unchanged.
+    rejected = client.post(
+        "/simulation/tasks",
+        json={
+            "task_id": "OVER-LIMIT",
+            "task_type": "search",
+            "x": 1,
+            "y": 1,
+        },
+    )
+    assert rejected.status_code == 409
+    assert len(engine.task_manager.list_tasks()) == MAX_TASKS

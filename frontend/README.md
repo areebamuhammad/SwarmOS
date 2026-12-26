@@ -1,75 +1,51 @@
-# React + TypeScript + Vite
+# SwarmOS Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Web dashboard and 3D disaster-response visualization for **SwarmOS**.
 
-Currently, two official plugins are available:
+## Architecture
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **React 19** + **TypeScript** (`~6.0.3`) + **Vite** (`8.4.5`)
+- **Three.js** (`0.188.0`), **@react-three/fiber** (`9.8.2`), **@react-three/drei** (`10.7.9`) for the interactive 3D disaster city scene
+- **lucide-react** (`1.96.0`) for UI icons
 
-## React Compiler
+### Key Files
+- `src/App.tsx` — Dashboard layout, simulation controls (`Start`, `Pause`, `Step`, `Reset`, `Load sample scenario`), KPI/analytics cards, agent and mission lists, and the 3D `DisasterWorld` scene (with smooth `useFrame` agent movement interpolation).
+- `src/App.css` — Responsive dark-theme styling and typography.
+- `src/api.ts` — Typed REST client for `/simulation/*` with a 15-second timeout (`AbortController`) and sanitized error messages.
+- `src/api.test.ts` — Unit tests using Node's built-in test runner (`node --test`).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Prerequisites
 
-## Expanding the ESLint configuration
+- **Node.js 22.18+** (with `npm`; required because `npm test` runs `src/api.test.ts` directly with Node's built-in test runner)
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Installation & Development
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+cd frontend
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+The dev server runs at `http://localhost:5173`. Ensure the SwarmOS FastAPI backend is running separately.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## API Configuration
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Configure the backend base URL with `VITE_API_BASE_URL` (see `.env.example`):
 
+```env
+VITE_API_BASE_URL=/api
+```
+
+- **Local development**: Leave unset or set to `/api` (default).
+- **Production**: Set to the deployed FastAPI backend URL with no trailing slash before running `npm run build`.
+
+`VITE_API_BASE_URL` is embedded at build time, so rebuild and redeploy after changing it.
+
+## Commands
+
+```powershell
+npm test       # Run API client unit tests (node --test src/api.test.ts)
+npm run lint   # Run ESLint across the frontend
+npm run build  # Type-check with tsc -b and build production bundle to dist/
+npm run preview # Preview the production build locally
 ```

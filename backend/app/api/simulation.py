@@ -9,6 +9,10 @@ from backend.app.agents.rescue_agent import RescueAgent
 from backend.app.analytics.metrics import compute_metrics
 from backend.app.coordination.task import Task, TaskPriority, TaskType
 
+MAX_ID_LENGTH = 100
+MAX_AGENTS = 20
+MAX_TASKS = 1000
+
 router = APIRouter(
     prefix="/simulation",
     tags=["Simulation"],
@@ -18,7 +22,11 @@ router = APIRouter(
 class AgentCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    agent_id: StrictStr | None = None
+    agent_id: StrictStr | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_ID_LENGTH,
+    )
     role: StrictStr
     x: StrictInt
     y: StrictInt
@@ -29,7 +37,11 @@ class AgentCreateRequest(BaseModel):
 class TaskCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    task_id: StrictStr | None = None
+    task_id: StrictStr | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_ID_LENGTH,
+    )
     task_type: TaskType
     priority: TaskPriority = TaskPriority.MEDIUM
     x: StrictInt = Field(ge=0)
@@ -127,6 +139,12 @@ async def create_agent(
 
     engine = request.app.state.simulation_engine
 
+    if len(engine.list_agents()) >= MAX_AGENTS:
+        raise HTTPException(
+            status_code=409,
+            detail="Maximum agent limit reached.",
+        )
+
     if payload.role not in ("drone", "rescue_robot", "supply_unit"):
         raise HTTPException(
             status_code=422,
@@ -171,6 +189,8 @@ async def create_agent(
             detail="Requested grid cell is occupied.",
         )
 
+    agent: RescueAgent | None = None
+
     try:
         agent = RescueAgent(
             model=engine.world,
@@ -183,6 +203,8 @@ async def create_agent(
         engine.register_agent(agent)
 
     except (TypeError, ValueError) as exc:
+        if agent is not None:
+            agent.remove()
         raise HTTPException(
             status_code=422,
             detail=str(exc),
@@ -214,6 +236,12 @@ async def create_task(
         raise HTTPException(
             status_code=422,
             detail="Task location is outside the simulation world.",
+        )
+
+    if len(engine.task_manager.list_tasks()) >= MAX_TASKS:
+        raise HTTPException(
+            status_code=409,
+            detail="Maximum task limit reached.",
         )
 
     try:

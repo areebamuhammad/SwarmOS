@@ -234,7 +234,7 @@
   width: 100%;
   max-width: 1600px;
   margin: auto;
-  padding: 27px 34px 18px;
+  padding: 18px 34px 18px;
 }
 
 .welcome-row,
@@ -291,8 +291,8 @@
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 13px;
-  margin-top: 23px;
+  gap: 11px;
+  margin-top: 14px;
 }
 
 .metric-card {
@@ -317,7 +317,7 @@
 
 .metric-card > strong {
   display: block;
-  margin-top: 11px;
+  margin-top: 7px;
   color: #f0f5fa;
   font-size: 24px;
   line-height: 1;
@@ -338,17 +338,17 @@
 
 .metric-foot {
   display: block;
-  margin-top: 9px;
-  color: #718599;
-  font-size: 9px;
+  margin-top: 6px;
+  color: #8ea3b8;
+  font-size: 12px;
 }
 
 .world-section {
-  margin-top: 27px;
+  margin-top: 14px;
 }
 
 .section-heading {
-  margin-bottom: 13px;
+  margin-bottom: 10px;
 }
 
 .world-actions {
@@ -390,9 +390,9 @@
 
 .world-overlay-top {
   top: 14px;
-  color: #9aafc1;
+  color: #b7c8d8;
   font-family: 'DM Mono', monospace;
-  font-size: 8px;
+  font-size: 11px;
   letter-spacing: 1px;
 }
 
@@ -411,8 +411,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #b1c0cd;
-  font-size: 9px;
+  color: #d5e1ec;
+  font-size: 12px;
 }
 
 .legend-item i {
@@ -441,8 +441,8 @@
   position: absolute;
   right: 15px;
   bottom: 16px;
-  color: #7f94a8;
-  font-size: 9px;
+  color: #9fb2c5;
+  font-size: 12px;
   pointer-events: none;
 }
 
@@ -627,7 +627,7 @@
   }
 
   .world-container {
-    height: 340px;
+    height: 440px;
   }
 }
 
@@ -794,8 +794,28 @@
 }
 
 .metric-card {
-  min-height: 125px;
-  padding: 18px;
+  min-height: 98px;
+  padding: 13px 15px;
+}
+
+.analytics-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 11px;
+  margin-top: 10px;
+}
+
+@media (max-width: 1200px) {
+  .analytics-metrics-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .analytics-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
 }
 
 .metric-top {
@@ -811,23 +831,27 @@
 }
 
 .metric-foot {
-  font-size: 11px;
+  font-size: 12px;
+  color: #8ea3b8;
 }
 
 .world-container {
-  height: 430px;
+  height: 540px;
 }
 
 .world-overlay-top {
-  font-size: 10px;
+  font-size: 11px;
+  color: #b7c8d8;
 }
 
 .legend-item {
-  font-size: 11px;
+  font-size: 12px;
+  color: #d5e1ec;
 }
 
 .map-hint {
-  font-size: 11px;
+  font-size: 12px;
+  color: #9fb2c5;
 }
 
 .panel {
@@ -863,7 +887,7 @@
   }
 
   .world-container {
-    height: 330px;
+    height: 360px;
   }
 
   .metric-top {

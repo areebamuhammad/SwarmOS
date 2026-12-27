@@ -358,8 +358,8 @@ def test_simulation_metrics_returns_baseline_for_empty_simulation(
     assert data["agent_fairness_jain"] is None
     assert data["allocated_task_count"] == 0
     assert data["current_allocation_rate"] is None
-    assert data["messages_delivered"] is None
-    assert data["packet_loss_count"] is None
+    assert data["messages_delivered"] == 0
+    assert data["packet_loss_count"] == 0
     assert data["messages_per_completed_task"] is None
 
 
@@ -386,6 +386,10 @@ def test_simulation_metrics_reflects_steps_and_resets(
         },
     )
 
+    # First tick starts the message-driven proposal round.
+    client.post("/simulation/step")
+
+    # Second tick advances communication and allows assignment.
     client.post("/simulation/step")
 
     response = client.get("/simulation/metrics")
@@ -396,8 +400,8 @@ def test_simulation_metrics_reflects_steps_and_resets(
     assert data["allocated_task_count"] == 1
     assert data["current_allocation_rate"] == pytest.approx(1.0)
     assert data["total_energy_spent"] == pytest.approx(1.0)
-    assert data["messages_delivered"] is None
-    assert data["packet_loss_count"] is None
+    assert data["messages_delivered"] == 0
+    assert data["packet_loss_count"] == 0
     assert data["messages_per_completed_task"] is None
 
     client.post("/simulation/reset")
@@ -407,7 +411,8 @@ def test_simulation_metrics_reflects_steps_and_resets(
     assert reset_data["allocated_task_count"] == 0
     assert reset_data["current_allocation_rate"] is None
     assert reset_data["total_energy_spent"] == 0.0
-    assert reset_data["messages_delivered"] is None
+    assert reset_data["messages_delivered"] == 0
+    assert reset_data["packet_loss_count"] == 0
 
 
 def test_simulation_metrics_after_task_completion(

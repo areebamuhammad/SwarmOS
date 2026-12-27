@@ -1696,6 +1696,34 @@ function App() {
                 Jain index (completed-work distribution)
               </span>
             </article>
+
+            <article className="metric-card">
+              <div className="metric-top">
+                <span>Messages delivered</span>
+                <Radio size={18} />
+              </div>
+
+              <strong>{formatNumber(metrics?.messages_delivered, 0)}</strong>
+
+              <span className="metric-foot">
+                Successfully delivered communication messages
+              </span>
+            </article>
+
+            <article className="metric-card">
+              <div className="metric-top">
+                <span>Messages per completed task</span>
+                <Activity size={18} />
+              </div>
+
+              <strong>
+                {formatNumber(metrics?.messages_per_completed_task, 2)}
+              </strong>
+
+              <span className="metric-foot">
+                Average delivered messages per completed task
+              </span>
+            </article>
           </section>
 
           <section className="world-section" id="world">

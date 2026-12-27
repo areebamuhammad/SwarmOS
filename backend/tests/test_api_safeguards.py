@@ -210,7 +210,7 @@ def test_api_docs_disabled_in_production_mode(monkeypatch) -> None:
 
 
 def test_metrics_endpoint_returns_generic_500_without_leaking_exception(monkeypatch) -> None:
-    def _boom(_snapshot):
+    def _boom(_snapshot, **_kwargs):
         raise ValueError("secret internal failure detail")
 
     monkeypatch.setattr("backend.app.api.simulation.compute_metrics", _boom)

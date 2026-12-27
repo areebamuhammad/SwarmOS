@@ -9,6 +9,12 @@ from backend.app.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from backend.app.api.simulation import router as simulation_router
+from backend.app.coordination.live_communication import (
+    LiveCommunicationCoordinator,
+)
+from backend.app.coordination.message_driven_adapter import (
+    MessageDrivenAllocatorAdapter,
+)
 from backend.app.simulation.engine import SimulationEngine
 from backend.app.simulation.terrain_layout import initialize_disaster_terrain
 from backend.app.simulation.world import DisasterWorld
@@ -65,8 +71,20 @@ def create_app() -> FastAPI:
     world = DisasterWorld()
     initialize_disaster_terrain(world)
 
+    communication = LiveCommunicationCoordinator()
+
+    def allocator_factory(task_manager):
+        return MessageDrivenAllocatorAdapter(
+            task_manager=task_manager,
+            message_bus=communication.message_bus,
+        )
+
+    application.state.communication_coordinator = communication
+
     application.state.simulation_engine = SimulationEngine(
         world=world,
+        allocator_factory=allocator_factory,
+        communication_lifecycle=communication,
     )
 
     application.include_router(simulation_router)

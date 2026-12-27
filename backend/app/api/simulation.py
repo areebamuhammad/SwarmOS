@@ -59,13 +59,18 @@ async def get_simulation_state(request: Request) -> dict:
 
 @router.get("/metrics")
 async def get_simulation_metrics(request: Request) -> dict:
-    """Return evaluation metrics computed from the current snapshot."""
+    """Return simulation and live communication metrics."""
 
     engine = request.app.state.simulation_engine
+    communication = request.app.state.communication_coordinator
     snapshot = engine.get_snapshot()
 
     try:
-        metrics = compute_metrics(snapshot)
+        metrics = compute_metrics(
+            snapshot,
+            messages_delivered=communication.message_bus.delivered_count,
+            packet_loss_count=communication.message_bus.packet_loss_count,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=500,

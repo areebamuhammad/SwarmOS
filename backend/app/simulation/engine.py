@@ -28,6 +28,16 @@ class TaskAllocator(Protocol):
         ...
 
 
+class CommunicationLifecycle(Protocol):
+    """Protocol for managing live communication resources."""
+
+    def register_agent(self, agent_id: str) -> None:
+        ...
+
+    def reset(self) -> None:
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class SimulationConfig:
     """Validated configuration for a SwarmOS simulation."""
@@ -80,6 +90,9 @@ class SimulationEngine:
         allocator_factory: (
             Callable[[TaskManager], TaskAllocator] | None
         ) = None,
+        communication_lifecycle: (
+            CommunicationLifecycle | None
+        ) = None,
     ) -> None:
         if not isinstance(world, DisasterWorld):
             raise TypeError("world must be a DisasterWorld instance.")
@@ -95,6 +108,19 @@ class SimulationEngine:
         if allocator_factory is not None and not callable(allocator_factory):
             raise TypeError("allocator_factory must be callable or None.")
 
+        if communication_lifecycle is not None and (
+            not callable(
+                getattr(communication_lifecycle, "register_agent", None)
+            )
+            or not callable(
+                getattr(communication_lifecycle, "reset", None)
+            )
+        ):
+            raise TypeError(
+                "communication_lifecycle must provide "
+                "register_agent() and reset()."
+            )
+
         self.world = world
         self.task_manager = (
             task_manager if task_manager is not None else TaskManager()
@@ -109,6 +135,8 @@ class SimulationEngine:
         self._agent_energy_spent: dict[str, float] = {}
 
         self._allocator_factory = allocator_factory
+        self._communication_lifecycle = communication_lifecycle
+
         self._allocator = (
             allocator_factory(self.task_manager)
             if allocator_factory is not None
@@ -126,7 +154,7 @@ class SimulationEngine:
         self.is_running = False
 
     def reset(self) -> None:
-        """Remove agents and tasks while preserving the world and terrain."""
+        """Remove agents and tasks while preserving world terrain."""
 
         for agent in list(self._agents.values()):
             agent.remove()
@@ -135,7 +163,11 @@ class SimulationEngine:
         self._task_work_remaining.clear()
         self._agent_energy_spent.clear()
 
+        if self._communication_lifecycle is not None:
+            self._communication_lifecycle.reset()
+
         self.task_manager = TaskManager()
+
         self._allocator = (
             self._allocator_factory(self.task_manager)
             if self._allocator_factory is not None
@@ -160,6 +192,9 @@ class SimulationEngine:
             raise ValueError(
                 f"Agent '{agent.agent_id}' is already registered."
             )
+
+        if self._communication_lifecycle is not None:
+            self._communication_lifecycle.register_agent(agent.agent_id)
 
         self._agents[agent.agent_id] = agent
 
@@ -200,6 +235,7 @@ class SimulationEngine:
             )
 
         self.task_manager.register_task(task)
+
         if task.created_tick is None:
             task.created_tick = self.current_tick
 
@@ -235,16 +271,18 @@ class SimulationEngine:
         task: Task,
         cost: float,
     ) -> float:
-        """Deduct battery for an action and record actual energy consumed."""
+        """Deduct battery and record actual energy consumed."""
 
         before = agent.battery
         after = max(0.0, before - cost)
         delta = before - after
 
         agent.battery = after
+
         self._agent_energy_spent[agent.agent_id] = (
             self._agent_energy_spent.get(agent.agent_id, 0.0) + delta
         )
+
         task.energy_spent += delta
 
         return delta
@@ -297,12 +335,13 @@ class SimulationEngine:
                     task,
                     self.config.movement_battery_cost,
                 )
-                agent.status = "moving"
 
+                agent.status = "moving"
                 return
 
             task.start(tick=self.current_tick)
             agent.status = "working"
+
             self._task_work_remaining[task.task_id] = (
                 self._work_ticks_for_task(task)
             )
@@ -324,8 +363,8 @@ class SimulationEngine:
                 task.task_id,
                 self._work_ticks_for_task(task),
             )
-            remaining -= 1
 
+            remaining -= 1
             self._task_work_remaining[task.task_id] = remaining
 
             if remaining == 0:
@@ -340,6 +379,7 @@ class SimulationEngine:
 
         for task_id, _ in self._allocator.allocate(self.list_agents()):
             assigned_task = self.task_manager.get_task(task_id)
+
             if (
                 assigned_task is not None
                 and assigned_task.assigned_tick is None

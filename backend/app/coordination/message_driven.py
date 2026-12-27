@@ -49,15 +49,11 @@ class MessageDrivenAllocator:
 
         self._responded_proposals: set[tuple[str, str]] = set()
 
-        # Proposals created by participating agents.
         self._local_proposals: dict[
             str, CommunicationMessage
         ] = {}
 
-        # Peers that accepted each local proposal.
         self._proposal_acceptances: dict[str, set[str]] = {}
-
-        # Peers allowed to validate each proposal.
         self._proposal_validators: dict[str, set[str]] = {}
 
         self._started = False
@@ -86,12 +82,9 @@ class MessageDrivenAllocator:
 
     @property
     def is_finished(self) -> bool:
-        """Check whether the current communication round has finished."""
+        """Check whether the allocation round has been finalized."""
 
-        if not self._started:
-            return False
-
-        return self._communications_drained()
+        return self._started and self._finalized
 
     def start(self, agents: list[RescueAgent]) -> int:
         """Generate and broadcast locally evaluated task proposals."""
@@ -210,19 +203,24 @@ class MessageDrivenAllocator:
                     },
                 )
 
-                if self.message_bus.broadcast(message):
-                    proposal_id = message.payload["proposal_id"]
+                proposal_id = message.payload["proposal_id"]
 
-                    self._local_proposals[proposal_id] = message
-                    self._proposal_acceptances[proposal_id] = set()
-
-                    self._proposal_validators[proposal_id] = set(
-                        self.message_bus.network.get_neighbors(
-                            agent.agent_id
-                        )
+                validators = set(
+                    self.message_bus.network.get_neighbors(
+                        agent.agent_id
                     )
+                )
 
-                    scheduled_count += 1
+                # Multi-agent: broadcast to peer validators.
+                if validators and not self.message_bus.broadcast(message):
+                    continue
+
+                # Single-agent: retain proposal for local validation.
+                self._local_proposals[proposal_id] = message
+                self._proposal_acceptances[proposal_id] = set()
+                self._proposal_validators[proposal_id] = validators
+
+                scheduled_count += 1
 
         return scheduled_count
 
@@ -443,8 +441,12 @@ class MessageDrivenAllocator:
         ] = {}
 
         for proposal_id, proposal in self._local_proposals.items():
-            # Require at least one peer acceptance.
-            if not self._proposal_acceptances[proposal_id]:
+            # Require peer acceptance when peer validators exist.
+            # Isolated agents use local proposal validation.
+            if (
+                self._proposal_validators[proposal_id]
+                and not self._proposal_acceptances[proposal_id]
+            ):
                 continue
 
             is_valid, _ = self._validate_proposal(proposal)
